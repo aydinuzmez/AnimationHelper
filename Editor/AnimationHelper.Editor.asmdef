@@ -1,0 +1,9 @@
+{
+    "name": "AnimationHelper.Editor",
+    "rootNamespace": "AnimationHelper",
+    "references": [],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": true
+}
