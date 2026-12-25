@@ -28,7 +28,7 @@ namespace AnimationHelper
         private const string PrefsHierarchySortingAmount = "AnimationHelper.Prefs.HierarchySortingAmount";
         private const string PrefsHierarchyIncludeChildren = "AnimationHelper.Prefs.HierarchyIncludeChildren";
 
-        private static readonly string[] HelperTabNames = { "Animation", "VFX", "Hierarchy", "PSD", "Missing", "Pivot" };
+        private static readonly string[] HelperTabNames = { "Animation", "VFX", "Order", "PSD", "Missing", "Pivot" };
 
         private static readonly string[] HelperTabTooltips =
         {

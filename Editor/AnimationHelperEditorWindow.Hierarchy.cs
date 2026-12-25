@@ -8,7 +8,7 @@ namespace AnimationHelper
 {
     public sealed partial class AnimationHelperEditorWindow
     {
-        /// <summary>What the last draw of the Hierarchy tab found on the selection; its footer works on the same objects.</summary>
+        /// <summary>What the last draw of the Order tab found on the selection; its footer works on the same objects.</summary>
         private List<Renderer> sortingRenderers = new List<Renderer>();
         private List<Canvas> sortingCanvases = new List<Canvas>();
 
