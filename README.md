@@ -2,6 +2,10 @@
 
 A Unity editor window for animators. Open it from **Tools > Animation Helper**.
 
+**[See it in action on the website](https://aydinuzmez.github.io/AnimationHelper/)**
+
+[<img src="https://aydinuzmez.github.io/AnimationHelper/img/animation.png" width="340" alt="The Animation tab with the Jump motion">](https://aydinuzmez.github.io/AnimationHelper/)
+
 | Tab | What it does |
 |---|---|
 | Animation | Ready-made motions: preview them, copy, and paste the keys in the Animation window |
