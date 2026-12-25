@@ -9,13 +9,19 @@ namespace AnimationHelper
     /// <summary>Animation tab: ready-made motions that are previewed here and pasted in the Animation window.</summary>
     public sealed partial class AnimationHelperEditorWindow
     {
+        /// <summary>The number is stored in the preferences, so new motions go to the end.</summary>
         private enum MotionKind
         {
             Jump,
             PopIn,
             PopOut,
             Tap,
-            Sway
+            Sway,
+            Drop,
+            Shake,
+            Breathe,
+            Float,
+            Spin
         }
 
         /// <summary>X, Y and Z curves of each property the motion drives; null for a property it does not touch.</summary>
@@ -39,15 +45,18 @@ namespace AnimationHelper
             public float SlopeOut;
         }
 
-        private const int MotionCount = 5;
-        private static readonly string[] MotionNames = { "Jump", "Pop In", "Pop Out", "Tap", "Sway" };
+        private const int MotionCount = 10;
+        private static readonly string[] MotionNames =
+        {
+            "Jump", "Pop In", "Pop Out", "Tap", "Sway", "Drop", "Shake", "Breathe", "Float", "Spin"
+        };
 
         /// <summary>The menu, top to bottom. A new motion needs a place here to be selectable.</summary>
         private static readonly (string Name, MotionKind[] Motions)[] MotionGroups =
         {
-            ("Appear", new[] { MotionKind.PopIn, MotionKind.PopOut }),
-            ("Action", new[] { MotionKind.Jump, MotionKind.Tap }),
-            ("Loop", new[] { MotionKind.Sway })
+            ("Appear", new[] { MotionKind.PopIn, MotionKind.PopOut, MotionKind.Drop }),
+            ("Action", new[] { MotionKind.Jump, MotionKind.Tap, MotionKind.Shake }),
+            ("Loop", new[] { MotionKind.Sway, MotionKind.Breathe, MotionKind.Float, MotionKind.Spin })
         };
 
         private static readonly string[] Axes = { "x", "y", "z" };
@@ -84,7 +93,7 @@ namespace AnimationHelper
         private const float DefaultPause = 0.5f;
 
         /// <summary>By <see cref="MotionKind"/>.</summary>
-        private static readonly float[] DefaultDelays = { 0.1f, 0.08f, 0.05f, 0.1f, 0.15f };
+        private static readonly float[] DefaultDelays = { 0.1f, 0.08f, 0.05f, 0.1f, 0.15f, 0.1f, 0.05f, 0.2f, 0.2f, 0f };
 
         [SerializeField] private MotionKind motion;
         [SerializeField] private float popInDuration;
@@ -107,12 +116,44 @@ namespace AnimationHelper
         private string MotionName => MotionNames[(int)motion];
 
         /// <summary>An object appears or disappears once; the other motions can repeat.</summary>
-        private bool CanLoop => motion == MotionKind.Jump || motion == MotionKind.Tap || motion == MotionKind.Sway;
+        private bool CanLoop => motion != MotionKind.PopIn && motion != MotionKind.PopOut && motion != MotionKind.Drop;
+
+        /// <summary>Ends where it starts without a rest, so its delay shifts the phase instead of adding a wait.</summary>
+        private bool IsContinuous =>
+            motion == MotionKind.Sway || motion == MotionKind.Breathe || motion == MotionKind.Float || motion == MotionKind.Spin;
+
+        private bool DrivesPosition =>
+            motion == MotionKind.Jump || motion == MotionKind.Drop || motion == MotionKind.Shake || motion == MotionKind.Float;
+
+        private bool DrivesScale =>
+            motion != MotionKind.Sway && motion != MotionKind.Shake && motion != MotionKind.Float && motion != MotionKind.Spin;
 
         private int Loops => CanLoop ? motionLoops[(int)motion] : 1;
 
+        /// <summary>A window kept open, or an undo, can bring back lists from before a motion was added.</summary>
+        private void EnsureMotionLists()
+        {
+            var known = Mathf.Min(motionLoops.Length, Mathf.Min(motionPauses.Length, motionDelays.Length));
+            if (known >= MotionCount)
+            {
+                return;
+            }
+
+            System.Array.Resize(ref motionLoops, MotionCount);
+            System.Array.Resize(ref motionPauses, MotionCount);
+            System.Array.Resize(ref motionDelays, MotionCount);
+            for (var i = known; i < MotionCount; i++)
+            {
+                motionLoops[i] = DefaultLoops;
+                motionPauses[i] = DefaultPause;
+                motionDelays[i] = DefaultDelays[i];
+            }
+        }
+
         private void LoadMotionPrefs()
         {
+            EnsureMotionLists();
+            LoadExtraMotionPrefs();
             motion = (MotionKind)Mathf.Clamp(EditorPrefs.GetInt(PrefsMotion, 0), 0, MotionNames.Length - 1);
             popInDuration = EditorPrefs.GetFloat(PrefsPopInDuration, DefaultPopInDuration);
             popInOvershoot = EditorPrefs.GetFloat(PrefsPopInOvershoot, DefaultPopInOvershoot);
@@ -150,6 +191,7 @@ namespace AnimationHelper
             EditorPrefs.SetFloat(PrefsTapSquash, tapSquash);
             EditorPrefs.SetFloat(PrefsSwayDuration, swayDuration);
             EditorPrefs.SetFloat(PrefsSwayAngle, swayAngle);
+            SaveExtraMotionPrefs();
             for (var i = 0; i < MotionCount; i++)
             {
                 EditorPrefs.SetFloat(PrefsMotionPause + i, motionPauses[i]);
@@ -182,6 +224,9 @@ namespace AnimationHelper
                     swayDuration = DefaultSwayDuration;
                     swayAngle = DefaultSwayAngle;
                     break;
+                default:
+                    ResetExtraMotion();
+                    break;
             }
 
             motionLoops[(int)motion] = DefaultLoops;
@@ -194,6 +239,7 @@ namespace AnimationHelper
         /// <summary>An undo or redo changed the settings behind the window's back.</summary>
         private void OnMotionUndoRedo()
         {
+            EnsureMotionLists();
             // A focused number field would keep showing the value from before the undo.
             EditorGUIUtility.editingTextField = false;
             SaveMotionPrefs();
@@ -211,7 +257,7 @@ namespace AnimationHelper
                     motionLoops[index],
                     1,
                     10);
-                if (motion != MotionKind.Sway)
+                if (!IsContinuous)
                 {
                     using (new EditorGUI.DisabledScope(motionLoops[index] == 1))
                     {
@@ -369,6 +415,9 @@ namespace AnimationHelper
                         0.5f,
                         45f);
                     break;
+                default:
+                    DrawExtraMotionSettings();
+                    break;
             }
 
             DrawRepeatSettings();
@@ -520,9 +569,15 @@ namespace AnimationHelper
                     return;
                 }
 
+                if (motion == MotionKind.Drop && state.IsRaisedFrom(copiedMotionState, dropHeight))
+                {
+                    // Up in the air by the Drop just pasted. New keys would start from there and drop it from twice the height.
+                    return;
+                }
+
                 var onlyPoseChanged = state.HasSameTargetsAndSettings(copiedMotionState);
                 copiedMotionState = state;
-                if (onlyPoseChanged && motion != MotionKind.Sway && targets.Exists(HasNoSize))
+                if (onlyPoseChanged && DrivesScale && targets.Exists(HasNoSize))
                 {
                     // Hidden at this frame, for example by the Pop In just pasted. The keys made before are still right.
                     return;
@@ -560,6 +615,14 @@ namespace AnimationHelper
                 return other != null && settings == other.settings && targets.SequenceEqual(other.targets);
             }
 
+            public bool IsRaisedFrom(MotionCopyState other, float height)
+            {
+                return HasSameTargetsAndSettings(other)
+                    && ReferenceEquals(clip, other.clip)
+                    && poses.Zip(other.poses, (now, before) => now.Local.Position - before.Local.Position)
+                        .All(offset => (offset - (Vector3.up * height)).magnitude < 0.001f * height);
+            }
+
             public bool Equals(MotionCopyState other)
             {
                 return HasSameTargetsAndSettings(other)
@@ -583,16 +646,16 @@ namespace AnimationHelper
 
             foreach (var target in targets)
             {
-                if (motion == MotionKind.Jump && target is RectTransform)
+                if (DrivesPosition && target is RectTransform)
                 {
                     SetMotionMessage(
                         MessageType.Warning,
-                        "Jump does not work on UI objects",
-                        $"Jump does not support UI objects (Rect Transform) such as \"{target.name}\": it moves Transform position.");
+                        $"{MotionName} does not work on UI objects",
+                        $"{MotionName} does not support UI objects (Rect Transform) such as \"{target.name}\": it moves Transform position.");
                     return false;
                 }
 
-                if (motion != MotionKind.Sway && HasNoSize(target))
+                if (DrivesScale && HasNoSize(target))
                 {
                     SetMotionMessage(
                         MessageType.Warning,
@@ -644,7 +707,7 @@ namespace AnimationHelper
                 : "Open the Animation window on its clip, click the start frame on the ruler and press Ctrl/Cmd+V.");
             message += "\nSelect other objects to paste it there instead.";
 
-            if (motion == MotionKind.Sway)
+            if (IsContinuous)
             {
                 message += $"\n{Loops} loop(s). It loops cleanly in a clip that ends {Mathf.RoundToInt(length * frameRate)} frames after the start frame.";
             }
@@ -748,14 +811,23 @@ namespace AnimationHelper
         private MotionCurves BuildMotion(Transform target, int order, float frameRate)
         {
             var delay = Mathf.RoundToInt(order * motionDelays[(int)motion] * frameRate);
-            if (motion == MotionKind.Sway)
-            {
-                return BuildSway(target, delay, frameRate);
-            }
-
             MotionCurves once;
             switch (motion)
             {
+                case MotionKind.Sway:
+                    return BuildSway(target, delay, frameRate);
+                case MotionKind.Breathe:
+                    return BuildBreathe(target.localScale, delay, frameRate);
+                case MotionKind.Float:
+                    return BuildFloat(target.localPosition, delay, frameRate);
+                case MotionKind.Spin:
+                    return BuildSpin(target, delay, frameRate);
+                case MotionKind.Drop:
+                    once = BuildDrop(target, frameRate);
+                    break;
+                case MotionKind.Shake:
+                    once = BuildShake(target.localPosition, frameRate);
+                    break;
                 case MotionKind.PopIn:
                     once = BuildPopIn(target.localScale, frameRate);
                     break;
@@ -888,17 +960,30 @@ namespace AnimationHelper
             return ScaleMotion(scale, Keys(tapSquash * 0.7f), Keys(-tapSquash), frameRate);
         }
 
+        private MotionCurves BuildSway(Transform target, int delay, float frameRate)
+        {
+            var rest = GetRestEuler(target, FindNearestAnimationRoot(target));
+            var last = ToFrames(swayDuration, frameRate) * Loops;
+            return new MotionCurves
+            {
+                Rotation = new[]
+                {
+                    FlatCurve(rest.x, last, frameRate),
+                    FlatCurve(rest.y, last, frameRate),
+                    WaveCurve(rest.z, swayAngle, swayDuration, delay, frameRate)
+                }
+            };
+        }
+
         /// <summary>
         /// A sine with keys at its peaks and zero crossings. The delay shifts the phase instead of adding a pause,
         /// so every object still loops over the same frames.
         /// </summary>
-        private MotionCurves BuildSway(Transform target, int delay, float frameRate)
+        private AnimationCurve WaveCurve(float center, float amplitude, float seconds, int delay, float frameRate)
         {
-            var root = FindNearestAnimationRoot(target);
-            var swing = ToFrames(swayDuration, frameRate);
+            var swing = ToFrames(seconds, frameRate);
             var last = swing * Loops;
             var shift = Mathf.Repeat(delay / (float)swing, 1f);
-            var rest = GetRestEuler(target, root);
 
             var frames = new SortedSet<int> { 0, last };
             for (var quarter = 0; quarter <= (Loops * 4) + 4; quarter++)
@@ -916,25 +1001,17 @@ namespace AnimationHelper
             {
                 // The last frame uses the first one's phase, so the loop closes exactly.
                 var phase = 2f * Mathf.PI * (((frame % swing) / (float)swing) - shift);
-                var slope = swayAngle * Mathf.Cos(phase) * 2f * Mathf.PI * frameRate / swing;
+                var slope = amplitude * Mathf.Cos(phase) * 2f * Mathf.PI * frameRate / swing;
                 keys.Add(new MotionKey
                 {
                     Frame = frame,
-                    Value = rest.z + (swayAngle * Mathf.Sin(phase)),
+                    Value = center + (amplitude * Mathf.Sin(phase)),
                     SlopeIn = slope,
                     SlopeOut = slope
                 });
             }
 
-            return new MotionCurves
-            {
-                Rotation = new[]
-                {
-                    FlatCurve(rest.x, last, frameRate),
-                    FlatCurve(rest.y, last, frameRate),
-                    ToCurve(keys, 1f, frameRate)
-                }
-            };
+            return ToCurve(keys, 1f, frameRate);
         }
 
         private static int ToFrames(float seconds, float frameRate)

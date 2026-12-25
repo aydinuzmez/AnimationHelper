@@ -14,7 +14,7 @@ namespace AnimationHelper
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow
     {
-        /// <summary>Rest between two loops, so that a short motion can be read. Sway loops without one.</summary>
+        /// <summary>Rest between two loops, so that a short motion can be read. Continuous motions loop without one.</summary>
         private const float PreviewPause = 0.4f;
 
         private static readonly List<PreviewTarget> s_PreviewTargets = new List<PreviewTarget>();
@@ -210,7 +210,7 @@ namespace AnimationHelper
                 s_PreviewLength = Mathf.Max(s_PreviewLength, s_PreviewTargets[i].Curves.Duration);
             }
 
-            s_PreviewPause = motion == MotionKind.Sway ? 0f : PreviewPause;
+            s_PreviewPause = IsContinuous ? 0f : PreviewPause;
             if (!s_PreviewPaused)
             {
                 ApplyPreview();
