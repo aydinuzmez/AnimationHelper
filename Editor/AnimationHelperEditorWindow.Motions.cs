@@ -1,0 +1,745 @@
+#if UNITY_EDITOR
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace AnimationHelper
+{
+    /// <summary>Animation tab: ready-made motions that are previewed here and pasted in the Animation window.</summary>
+    public sealed partial class AnimationHelperEditorWindow
+    {
+        private enum MotionKind
+        {
+            Jump,
+            PopIn,
+            PopOut,
+            Tap,
+            Sway
+        }
+
+        /// <summary>X, Y and Z curves of each property the motion drives; null for a property it does not touch.</summary>
+        private sealed class MotionCurves
+        {
+            public AnimationCurve[] Position;
+            public AnimationCurve[] Rotation;
+            public AnimationCurve[] Scale;
+
+            public float Duration
+            {
+                get { return (Position ?? Rotation ?? Scale)[1].keys[^1].time; }
+            }
+        }
+
+        private struct MotionKey
+        {
+            public int Frame;
+            public float Value;
+            public float SlopeIn;
+            public float SlopeOut;
+        }
+
+        private static readonly string[] MotionNames = { "Jump", "Pop In", "Pop Out", "Tap", "Sway" };
+        private static readonly string[] Axes = { "x", "y", "z" };
+
+        private static readonly string[] EulerProperties =
+        {
+            "localEulerAnglesRaw", "localEulerAnglesBaked", "localEulerAngles"
+        };
+
+        private const string PositionProperty = "m_LocalPosition";
+        private const string ScaleProperty = "m_LocalScale";
+
+        private const string PrefsMotion = "AnimationHelper.Prefs.Motion";
+        private const string PrefsPopInDuration = "AnimationHelper.Prefs.PopInDuration";
+        private const string PrefsPopInOvershoot = "AnimationHelper.Prefs.PopInOvershoot";
+        private const string PrefsPopOutDuration = "AnimationHelper.Prefs.PopOutDuration";
+        private const string PrefsPopOutSwell = "AnimationHelper.Prefs.PopOutSwell";
+        private const string PrefsTapDuration = "AnimationHelper.Prefs.TapDuration";
+        private const string PrefsTapSquash = "AnimationHelper.Prefs.TapSquash";
+        private const string PrefsSwayDuration = "AnimationHelper.Prefs.SwayDuration";
+        private const string PrefsSwayAngle = "AnimationHelper.Prefs.SwayAngle";
+        private const string PrefsSwayDelay = "AnimationHelper.Prefs.SwayDelay";
+
+        private const float DefaultPopInDuration = 0.35f;
+        private const float DefaultPopInOvershoot = 0.15f;
+        private const float DefaultPopOutDuration = 0.3f;
+        private const float DefaultPopOutSwell = 0.12f;
+        private const float DefaultTapDuration = 0.35f;
+        private const float DefaultTapSquash = 0.15f;
+        private const float DefaultSwayDuration = 2f;
+        private const float DefaultSwayAngle = 5f;
+        private const int DefaultSwayCycles = 1;
+        private const float DefaultSwayDelay = 0.15f;
+
+        [SerializeField] private MotionKind motion;
+        [SerializeField] private float popInDuration;
+        [SerializeField] private float popInOvershoot;
+        [SerializeField] private float popOutDuration;
+        [SerializeField] private float popOutSwell;
+        [SerializeField] private float tapDuration;
+        [SerializeField] private float tapSquash;
+        [SerializeField] private float swayDuration;
+        [SerializeField] private float swayAngle;
+        [SerializeField] private int swayCycles;
+        [SerializeField] private float swayDelay;
+
+        /// <summary>Raised on every settings change, so copied keys are rebuilt.</summary>
+        private int motionSettingsVersion;
+
+        private string MotionName => MotionNames[(int)motion];
+
+        private void LoadMotionPrefs()
+        {
+            motion = (MotionKind)Mathf.Clamp(EditorPrefs.GetInt(PrefsMotion, 0), 0, MotionNames.Length - 1);
+            popInDuration = EditorPrefs.GetFloat(PrefsPopInDuration, DefaultPopInDuration);
+            popInOvershoot = EditorPrefs.GetFloat(PrefsPopInOvershoot, DefaultPopInOvershoot);
+            popOutDuration = EditorPrefs.GetFloat(PrefsPopOutDuration, DefaultPopOutDuration);
+            popOutSwell = EditorPrefs.GetFloat(PrefsPopOutSwell, DefaultPopOutSwell);
+            tapDuration = EditorPrefs.GetFloat(PrefsTapDuration, DefaultTapDuration);
+            tapSquash = EditorPrefs.GetFloat(PrefsTapSquash, DefaultTapSquash);
+            swayDuration = EditorPrefs.GetFloat(PrefsSwayDuration, DefaultSwayDuration);
+            swayAngle = EditorPrefs.GetFloat(PrefsSwayAngle, DefaultSwayAngle);
+            // Not remembered: several loops are a one-time choice, and a forgotten one pastes far more keys than expected.
+            swayCycles = DefaultSwayCycles;
+            swayDelay = EditorPrefs.GetFloat(PrefsSwayDelay, DefaultSwayDelay);
+        }
+
+        private void SaveMotionPrefs()
+        {
+            motionSettingsVersion++;
+            RefreshPreview();
+            EditorPrefs.SetInt(PrefsMotion, (int)motion);
+            EditorPrefs.SetFloat(PrefsHeight, jumpHeight);
+            EditorPrefs.SetFloat(PrefsDuration, duration);
+            EditorPrefs.SetFloat(PrefsSquash, squashAmount);
+            EditorPrefs.SetFloat(PrefsStretch, stretchAmount);
+            EditorPrefs.SetInt(PrefsBounceCount, bounceCount);
+            EditorPrefs.SetFloat(PrefsBounceStrength, bounceStrength);
+            EditorPrefs.SetFloat(PrefsPopInDuration, popInDuration);
+            EditorPrefs.SetFloat(PrefsPopInOvershoot, popInOvershoot);
+            EditorPrefs.SetFloat(PrefsPopOutDuration, popOutDuration);
+            EditorPrefs.SetFloat(PrefsPopOutSwell, popOutSwell);
+            EditorPrefs.SetFloat(PrefsTapDuration, tapDuration);
+            EditorPrefs.SetFloat(PrefsTapSquash, tapSquash);
+            EditorPrefs.SetFloat(PrefsSwayDuration, swayDuration);
+            EditorPrefs.SetFloat(PrefsSwayAngle, swayAngle);
+            EditorPrefs.SetFloat(PrefsSwayDelay, swayDelay);
+        }
+
+        /// <summary>Resets the shown motion only.</summary>
+        private void ResetMotion()
+        {
+            Undo.RecordObject(this, $"Reset {MotionName} settings");
+            switch (motion)
+            {
+                case MotionKind.Jump:
+                    ResetJumpToDefaults();
+                    break;
+                case MotionKind.PopIn:
+                    popInDuration = DefaultPopInDuration;
+                    popInOvershoot = DefaultPopInOvershoot;
+                    break;
+                case MotionKind.PopOut:
+                    popOutDuration = DefaultPopOutDuration;
+                    popOutSwell = DefaultPopOutSwell;
+                    break;
+                case MotionKind.Tap:
+                    tapDuration = DefaultTapDuration;
+                    tapSquash = DefaultTapSquash;
+                    break;
+                case MotionKind.Sway:
+                    swayDuration = DefaultSwayDuration;
+                    swayAngle = DefaultSwayAngle;
+                    swayCycles = DefaultSwayCycles;
+                    swayDelay = DefaultSwayDelay;
+                    break;
+            }
+
+            SaveMotionPrefs();
+            Repaint();
+        }
+
+        /// <summary>An undo or redo changed the settings behind the window's back.</summary>
+        private void OnMotionUndoRedo()
+        {
+            // A focused number field would keep showing the value from before the undo.
+            EditorGUIUtility.editingTextField = false;
+            SaveMotionPrefs();
+            Repaint();
+        }
+
+        private void DrawAnimationTab(GameObject go)
+        {
+            if (Event.current.type != EventType.Layout && Event.current.type != EventType.Repaint)
+            {
+                // Undo compares the settings at the end of the event, so nothing is stored when none changed.
+                Undo.RecordObject(this, $"Change {MotionName} settings");
+            }
+
+            motion = (MotionKind)EditorGUILayout.Popup("Motion", (int)motion, MotionNames);
+
+            EditorGUILayout.Space(SpacingJumpSubsection);
+
+            switch (motion)
+            {
+                case MotionKind.Jump:
+                    DrawJumpSettings();
+                    break;
+                case MotionKind.PopIn:
+                    popInDuration = EditorGUILayout.Slider("Duration (s)", popInDuration, 0.1f, 1.5f);
+                    popInOvershoot = EditorGUILayout.Slider(
+                        new GUIContent("Overshoot", "How far it grows past its size before settling. 0 = none."),
+                        popInOvershoot,
+                        0f,
+                        0.5f);
+                    break;
+                case MotionKind.PopOut:
+                    popOutDuration = EditorGUILayout.Slider("Duration (s)", popOutDuration, 0.1f, 1.5f);
+                    popOutSwell = EditorGUILayout.Slider(
+                        new GUIContent("Swell", "How far it grows before it shrinks away. 0 = none."),
+                        popOutSwell,
+                        0f,
+                        0.5f);
+                    break;
+                case MotionKind.Tap:
+                    tapDuration = EditorGUILayout.Slider("Duration (s)", tapDuration, 0.1f, 1.5f);
+                    tapSquash = EditorGUILayout.Slider(
+                        new GUIContent("Squash", "How flat it gets when pressed. Squashes toward the object's pivot."),
+                        tapSquash,
+                        0.02f,
+                        0.5f);
+                    break;
+                case MotionKind.Sway:
+                    swayDuration = EditorGUILayout.Slider(
+                        new GUIContent("Loop time (s)", "One loop: a full swing, right and left. It ends where it starts."),
+                        swayDuration,
+                        0.4f,
+                        8f);
+                    swayAngle = EditorGUILayout.Slider(
+                        new GUIContent("Angle", "Degrees to each side, around the object's pivot."),
+                        swayAngle,
+                        0.5f,
+                        45f);
+                    swayCycles = EditorGUILayout.IntSlider(
+                        new GUIContent("Loops", "How many loops are pasted one after another. 1 = a single loop."),
+                        swayCycles,
+                        1,
+                        10);
+                    swayDelay = EditorGUILayout.Slider(
+                        new GUIContent(
+                            "Wind delay (s per unit)",
+                            "Objects further to the right swing later, so a row moves like wind passing through it. 0 = all together."),
+                        swayDelay,
+                        0f,
+                        2f);
+                    break;
+            }
+
+            EditorGUILayout.Space(SpacingSubsection);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(!s_Animating && go == null))
+                {
+                    var label = s_Animating
+                        ? new GUIContent("Stop", "Puts the object back as it was.")
+                        : new GUIContent("Preview", "Loops until stopped. Settings can be changed while it plays.");
+                    if (GUILayout.Button(label, GUILayout.Height(ButtonHeightPrimary)))
+                    {
+                        // Starting and stopping change the layout, so they must not happen during this GUI event.
+                        var previewTarget = go != null ? go.transform : null;
+                        EditorApplication.delayCall += () => TogglePreview(previewTarget);
+                    }
+                }
+
+                using (new EditorGUI.DisabledScope(go == null))
+                {
+                    if (GUILayout.Button(
+                        new GUIContent("Copy", "Stops the preview. Then press Ctrl/Cmd+V in the Animation window."),
+                        GUILayout.Height(ButtonHeightPrimary)))
+                    {
+                        // The message changes the layout, so it must not appear during this GUI event.
+                        var copyTarget = go.transform;
+                        EditorApplication.delayCall += () => CopyMotion(copyTarget);
+                    }
+                }
+
+                if (GUILayout.Button("Reset", GUILayout.Height(ButtonHeightPrimary)))
+                {
+                    ResetMotion();
+                }
+            }
+
+            if (!string.IsNullOrEmpty(motionMessage))
+            {
+                EditorGUILayout.HelpBox(motionMessage, motionMessageType);
+            }
+        }
+
+        private static Vector3 Evaluate(AnimationCurve[] axisCurves, float time)
+        {
+            return new Vector3(axisCurves[0].Evaluate(time), axisCurves[1].Evaluate(time), axisCurves[2].Evaluate(time));
+        }
+
+        /// <summary>
+        /// Puts the shown motion on the Animation window's clipboard. The clip is only changed when the user pastes there.
+        /// Until other keys are copied, the motion follows the selection, so it can be pasted on one object after another.
+        /// </summary>
+        private void CopyMotion(Transform selected)
+        {
+            if (selected == null)
+            {
+                return;
+            }
+
+            EditorApplication.update -= FollowSelectionWithCopiedMotion;
+            // Copying ends the trying out; it also puts the object back before its pose is read.
+            StopPreview();
+            if (PutMotionOnClipboard(selected, true))
+            {
+                copiedMotionState = GetMotionCopyState(selected);
+                EditorApplication.update += FollowSelectionWithCopiedMotion;
+            }
+        }
+
+        /// <summary>
+        /// Key values depend on the object, its pose at the current frame, the open clip and the sliders,
+        /// so the copied keys are rebuilt when any of these changes.
+        /// </summary>
+        private void FollowSelectionWithCopiedMotion()
+        {
+            if (!AnimationWindowKeyClipboard.HoldsOurKeys)
+            {
+                EditorApplication.update -= FollowSelectionWithCopiedMotion;
+                SetMotionMessage(MessageType.None, string.Empty);
+                return;
+            }
+
+            var go = Selection.activeGameObject;
+            var window = AnimationWindowKeyClipboard.FindOpenWindow();
+            if (go == null || (window != null && window.playing))
+            {
+                return;
+            }
+
+            using (RestPoseScope.Enter())
+            {
+                var state = GetMotionCopyState(go.transform);
+                if (state.Equals(copiedMotionState))
+                {
+                    return;
+                }
+
+                copiedMotionState = state;
+                if (!PutMotionOnClipboard(go.transform, false))
+                {
+                    // Otherwise a paste would still go to the object selected before.
+                    AnimationWindowKeyClipboard.ClearOurKeys();
+                }
+            }
+        }
+
+        private MotionCopyState GetMotionCopyState(Transform selected)
+        {
+            var window = AnimationWindowKeyClipboard.FindOpenWindow();
+            return new MotionCopyState
+            {
+                Target = selected,
+                Clip = window != null ? window.animationClip : null,
+                Time = window != null ? window.time : 0f,
+                Position = selected.localPosition,
+                Scale = selected.localScale,
+                WorldPosition = selected.position,
+                Rotation = selected.localRotation,
+                Settings = motionSettingsVersion
+            };
+        }
+
+        private struct MotionCopyState : System.IEquatable<MotionCopyState>
+        {
+            public Transform Target;
+            public AnimationClip Clip;
+            public float Time;
+            public Vector3 Position;
+            public Vector3 Scale;
+            public Vector3 WorldPosition;
+            public Quaternion Rotation;
+            public int Settings;
+
+            public bool Equals(MotionCopyState other)
+            {
+                return ReferenceEquals(Target, other.Target)
+                    && ReferenceEquals(Clip, other.Clip)
+                    && Time.Equals(other.Time)
+                    && Position.Equals(other.Position)
+                    && Scale.Equals(other.Scale)
+                    && WorldPosition.Equals(other.WorldPosition)
+                    && Rotation.Equals(other.Rotation)
+                    && Settings == other.Settings;
+            }
+        }
+
+        private bool PutMotionOnClipboard(Transform selected, bool deselectRows)
+        {
+            if (motion == MotionKind.Jump && selected is RectTransform)
+            {
+                SetMotionMessage(MessageType.Warning, "Jump does not support UI objects (Rect Transform): it moves Transform position.");
+                return false;
+            }
+
+            var root = FindNearestAnimationRoot(selected);
+            if (root == null)
+            {
+                SetMotionMessage(
+                    MessageType.Warning,
+                    $"\"{selected.name}\" has no Animation or Animator on it or above it, so there is no clip to paste into.");
+                return false;
+            }
+
+            if (motion != MotionKind.Sway && Mathf.Approximately(selected.localScale.x * selected.localScale.y, 0f))
+            {
+                SetMotionMessage(
+                    MessageType.Warning,
+                    $"\"{selected.name}\" has scale 0 at this frame, so its normal size is unknown. " +
+                    "Turn off Preview in the Animation window, or go to a frame where the object is visible.");
+                return false;
+            }
+
+            var window = AnimationWindowKeyClipboard.FindOpenWindow();
+            var openClip = window != null ? window.animationClip : null;
+            var frameRate = GetMotionFrameRate();
+
+            var motionCurves = BuildMotion(selected, frameRate);
+            var path = AnimationUtility.CalculateTransformPath(selected, root);
+            var curves = new List<(EditorCurveBinding Binding, AnimationCurve Curve)>();
+            void Add(string property, AnimationCurve[] axisCurves)
+            {
+                for (var i = 0; axisCurves != null && i < axisCurves.Length; i++)
+                {
+                    // An axis that does not move is still needed in a clip without it, or Unity plays it as 0.
+                    // A clip that already animates it must not get flat keys in the middle of that motion.
+                    if (!IsFlat(axisCurves[i]) || FindCurve(openClip, path, property, Axes[i]) == null)
+                    {
+                        curves.Add((EditorCurveBinding.FloatCurve(path, typeof(Transform), $"{property}.{Axes[i]}"), axisCurves[i]));
+                    }
+                }
+            }
+
+            Add(PositionProperty, motionCurves.Position);
+            Add(openClip != null && !openClip.legacy ? "localEulerAnglesRaw" : "localEulerAnglesBaked", motionCurves.Rotation);
+            Add(ScaleProperty, motionCurves.Scale);
+
+            if (!AnimationWindowKeyClipboard.TryCopy(curves, frameRate, deselectRows, out var error))
+            {
+                SetMotionMessage(MessageType.Error, $"Copying to the Animation window is not supported in this Unity version. {error}");
+                return false;
+            }
+
+            var message = $"The copied {MotionName} will go to \"{selected.name}\". " + (openClip != null
+                ? $"In the Animation window (\"{openClip.name}\"), click the start frame on the ruler and press Ctrl/Cmd+V."
+                : "Open the Animation window on its clip, click the start frame on the ruler and press Ctrl/Cmd+V.");
+            message += "\nSelect another object to paste it there instead.";
+
+            if (motion == MotionKind.Sway)
+            {
+                message += $"\n{swayCycles} loop(s), {motionCurves.Rotation[2].length} keys on Rotation Z. It loops cleanly in a clip that ends {Mathf.RoundToInt(motionCurves.Duration * frameRate)} frames after the start frame.";
+            }
+
+            var start = window != null ? window.time : 0f;
+            var existing = openClip != null ? CountKeysBetween(openClip, curves, start, start + motionCurves.Duration) : 0;
+            if (existing > 0)
+            {
+                message += $"\nAt the current frame the motion lands on {existing} existing key(s). They stay and mix with it.";
+            }
+
+            SetMotionMessage(existing > 0 ? MessageType.Warning : MessageType.Info, message);
+            return true;
+        }
+
+        private void SetMotionMessage(MessageType type, string message)
+        {
+            motionMessageType = type;
+            motionMessage = message;
+            Repaint();
+        }
+
+        /// <summary>Same root as the Animation window uses: the closest one at or above the object.</summary>
+        private static Transform FindNearestAnimationRoot(Transform t)
+        {
+            while (t != null && !IsAnimationRoot(t))
+            {
+                t = t.parent;
+            }
+
+            return t;
+        }
+
+        private static float GetMotionFrameRate()
+        {
+            var window = AnimationWindowKeyClipboard.FindOpenWindow();
+            return window != null && window.animationClip != null ? window.animationClip.frameRate : DefaultFrameRate;
+        }
+
+        private static bool IsFlat(AnimationCurve curve)
+        {
+            var keys = curve.keys;
+            return System.Array.TrueForAll(keys, k => k.value == keys[0].value && k.inTangent == 0f && k.outTangent == 0f);
+        }
+
+        private static int CountKeysBetween(
+            AnimationClip clip,
+            List<(EditorCurveBinding Binding, AnimationCurve Curve)> curves,
+            float start,
+            float end)
+        {
+            const float tolerance = 0.0001f;
+            var count = 0;
+            foreach (var (binding, _) in curves)
+            {
+                var dot = binding.propertyName.LastIndexOf('.');
+                var existing = FindCurve(clip, binding.path, binding.propertyName[..dot], binding.propertyName[(dot + 1)..]);
+                if (existing == null)
+                {
+                    continue;
+                }
+
+                foreach (var key in existing.keys)
+                {
+                    if (key.time >= start - tolerance && key.time <= end + tolerance)
+                    {
+                        count++;
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        private MotionCurves BuildMotion(Transform target, float frameRate)
+        {
+            switch (motion)
+            {
+                case MotionKind.PopIn:
+                    return BuildPopIn(target.localScale, frameRate);
+                case MotionKind.PopOut:
+                    return BuildPopOut(target.localScale, frameRate);
+                case MotionKind.Tap:
+                    return BuildTap(target.localScale, frameRate);
+                case MotionKind.Sway:
+                    return BuildSway(target, frameRate);
+                default:
+                    return BuildJump(target, frameRate);
+            }
+        }
+
+        private MotionCurves BuildPopIn(Vector3 scale, float frameRate)
+        {
+            var last = ToFrames(popInDuration, frameRate);
+            var peak = Mathf.RoundToInt(last * 0.55f);
+            var settle = Mathf.RoundToInt(last * 0.8f);
+            var keys = new List<MotionKey>();
+            if (popInOvershoot > 0.001f)
+            {
+                keys.Add(new MotionKey { Frame = 0, SlopeOut = 3f * (1f + popInOvershoot) * frameRate / peak });
+                keys.Add(new MotionKey { Frame = peak, Value = 1f + popInOvershoot });
+                keys.Add(new MotionKey { Frame = settle, Value = 1f - (popInOvershoot * 0.3f) });
+            }
+            else
+            {
+                keys.Add(new MotionKey { Frame = 0, SlopeOut = 3f * frameRate / last });
+            }
+
+            keys.Add(new MotionKey { Frame = last, Value = 1f });
+            return ScaleMotion(scale, keys, keys, frameRate);
+        }
+
+        private MotionCurves BuildPopOut(Vector3 scale, float frameRate)
+        {
+            var last = ToFrames(popOutDuration, frameRate);
+            var swell = Mathf.RoundToInt(last * 0.35f);
+            var keys = new List<MotionKey> { new MotionKey { Frame = 0, Value = 1f } };
+            var from = 0;
+            var top = 1f;
+            if (popOutSwell > 0.001f)
+            {
+                from = swell;
+                top = 1f + popOutSwell;
+                keys.Add(new MotionKey { Frame = swell, Value = top });
+            }
+
+            keys.Add(new MotionKey { Frame = last, Value = 0f, SlopeIn = -3f * top * frameRate / (last - from) });
+            return ScaleMotion(scale, keys, keys, frameRate);
+        }
+
+        private MotionCurves BuildTap(Vector3 scale, float frameRate)
+        {
+            var last = ToFrames(tapDuration, frameRate);
+            var press = Mathf.RoundToInt(last * 0.25f);
+            var release = Mathf.RoundToInt(last * 0.55f);
+            var settle = Mathf.RoundToInt(last * 0.8f);
+
+            List<MotionKey> Keys(float amount)
+            {
+                return new List<MotionKey>
+                {
+                    new MotionKey { Frame = 0, Value = 1f, SlopeOut = 3f * amount * frameRate / press },
+                    new MotionKey { Frame = press, Value = 1f + amount },
+                    new MotionKey { Frame = release, Value = 1f - (amount * 0.5f) },
+                    new MotionKey { Frame = settle, Value = 1f + (amount * 0.15f) },
+                    new MotionKey { Frame = last, Value = 1f }
+                };
+            }
+
+            return ScaleMotion(scale, Keys(tapSquash * 0.7f), Keys(-tapSquash), frameRate);
+        }
+
+        /// <summary>
+        /// A sine with keys at its peaks and zero crossings. The delay shifts the phase instead of adding a pause,
+        /// so every object still loops over the same frames.
+        /// </summary>
+        private MotionCurves BuildSway(Transform target, float frameRate)
+        {
+            var root = FindNearestAnimationRoot(target);
+            var distance = root != null ? root.InverseTransformPoint(target.position).x : 0f;
+            var swing = ToFrames(swayDuration, frameRate);
+            var last = swing * swayCycles;
+            var shift = Mathf.Repeat(distance * swayDelay * frameRate / swing, 1f);
+            var rest = GetRestEuler(target, root);
+
+            var frames = new SortedSet<int> { 0, last };
+            for (var quarter = 0; quarter <= (swayCycles * 4) + 4; quarter++)
+            {
+                var frame = Mathf.RoundToInt(((quarter * 0.25f) + shift - 1f) * swing);
+                // A key right next to the first or last one adds nothing.
+                if (frame > 1 && frame < last - 1)
+                {
+                    frames.Add(frame);
+                }
+            }
+
+            var keys = new List<MotionKey>();
+            foreach (var frame in frames)
+            {
+                // The last frame uses the first one's phase, so the loop closes exactly.
+                var phase = 2f * Mathf.PI * (((frame % swing) / (float)swing) - shift);
+                var slope = swayAngle * Mathf.Cos(phase) * 2f * Mathf.PI * frameRate / swing;
+                keys.Add(new MotionKey
+                {
+                    Frame = frame,
+                    Value = rest.z + (swayAngle * Mathf.Sin(phase)),
+                    SlopeIn = slope,
+                    SlopeOut = slope
+                });
+            }
+
+            return new MotionCurves
+            {
+                Rotation = new[]
+                {
+                    FlatCurve(rest.x, last, frameRate),
+                    FlatCurve(rest.y, last, frameRate),
+                    ToCurve(keys, 1f, frameRate)
+                }
+            };
+        }
+
+        private static int ToFrames(float seconds, float frameRate)
+        {
+            // Fewer frames than this leave no room for the keys in between.
+            return Mathf.Max(6, Mathf.RoundToInt(seconds * frameRate));
+        }
+
+        private static MotionCurves ScaleMotion(Vector3 scale, List<MotionKey> width, List<MotionKey> height, float frameRate)
+        {
+            return new MotionCurves
+            {
+                Scale = new[]
+                {
+                    ToCurve(width, scale.x, frameRate),
+                    ToCurve(height, scale.y, frameRate),
+                    ToCurve(width, scale.z, frameRate)
+                }
+            };
+        }
+
+        private static AnimationCurve FlatCurve(float value, int lastFrame, float frameRate)
+        {
+            return new AnimationCurve(
+                new Keyframe(0f, value, 0f, 0f),
+                new Keyframe(lastFrame / frameRate, value, 0f, 0f));
+        }
+
+        private static AnimationCurve ToCurve(List<MotionKey> keys, float multiplier, float frameRate)
+        {
+            var frames = new Keyframe[keys.Count];
+            for (var i = 0; i < keys.Count; i++)
+            {
+                var key = keys[i];
+                frames[i] = new Keyframe(
+                    key.Frame / frameRate,
+                    key.Value * multiplier,
+                    key.SlopeIn * multiplier,
+                    key.SlopeOut * multiplier);
+            }
+
+            var curve = new AnimationCurve(frames);
+            for (var i = 0; i < curve.length; i++)
+            {
+                // Without broken tangents the Animation window makes both sides of a key equal.
+                AnimationUtility.SetKeyBroken(curve, i, !Mathf.Approximately(keys[i].SlopeIn, keys[i].SlopeOut));
+                AnimationUtility.SetKeyLeftTangentMode(curve, i, AnimationUtility.TangentMode.Free);
+                AnimationUtility.SetKeyRightTangentMode(curve, i, AnimationUtility.TangentMode.Free);
+            }
+
+            return curve;
+        }
+
+        /// <summary>
+        /// The object's current angles, with Z on the same turn as the open clip's curve: 350 and -10 look the same,
+        /// but a key of each would spin the object.
+        /// </summary>
+        private static Vector3 GetRestEuler(Transform target, Transform root)
+        {
+            var angles = target.localEulerAngles;
+            var rest = new Vector3(Mathf.DeltaAngle(0f, angles.x), Mathf.DeltaAngle(0f, angles.y), Mathf.DeltaAngle(0f, angles.z));
+
+            var window = AnimationWindowKeyClipboard.FindOpenWindow();
+            if (window == null || window.animationClip == null || root == null)
+            {
+                return rest;
+            }
+
+            var path = AnimationUtility.CalculateTransformPath(target, root);
+            var existing = FindCurve(window.animationClip, path, EulerProperties[0], "z");
+            if (existing != null)
+            {
+                rest.z += 360f * Mathf.Round((existing.Evaluate(window.time) - rest.z) / 360f);
+            }
+
+            return rest;
+        }
+
+        /// <summary>Rotation can be stored under several names; any of them counts as the same property.</summary>
+        private static AnimationCurve FindCurve(AnimationClip clip, string path, string property, string axis)
+        {
+            if (clip == null)
+            {
+                return null;
+            }
+
+            var names = System.Array.IndexOf(EulerProperties, property) >= 0 ? EulerProperties : new[] { property };
+            foreach (var name in names)
+            {
+                var curve = AnimationUtility.GetEditorCurve(
+                    clip,
+                    EditorCurveBinding.FloatCurve(path, typeof(Transform), $"{name}.{axis}"));
+                if (curve != null)
+                {
+                    return curve;
+                }
+            }
+
+            return null;
+        }
+    }
+}
+#endif

@@ -7,157 +7,39 @@ namespace AnimationHelper
 {
     public sealed partial class AnimationHelperEditorWindow
     {
-        private void PlayJump(Transform selected)
+        private void DrawJumpSettings()
         {
-            if (s_Animating)
-            {
-                return;
-            }
-
-            if (selected == null)
-            {
-                return;
-            }
-
-            Undo.RegisterCompleteObjectUndo(selected, "BounceSquashStretch preview");
-
-            BuildBounceSquashStretchCurves(
-                selected,
-                duration,
-                jumpHeight,
+            jumpHeight = EditorGUILayout.Slider("Height (local Y)", jumpHeight, 0.05f, 2f);
+            duration = EditorGUILayout.Slider("Duration (s)", duration, 0.1f, 2f);
+            bounceCount = EditorGUILayout.IntSlider(
+                new GUIContent("Bounce count", "0 = main sine jump only. 1+ = small sequential bounces after landing (near ground)."),
                 bounceCount,
+                0,
+                8);
+            bounceStrength = EditorGUILayout.Slider(
+                new GUIContent("Bounce strength", "Extra bounce amplitude (after normalized peak)."),
                 bounceStrength,
-                GetJumpFrameRate(),
+                0f,
+                1f);
+
+            EditorGUILayout.Space(SpacingJumpSubsection);
+            EditorGUILayout.LabelField("Squash & stretch", EditorStyles.boldLabel);
+            squashAmount = EditorGUILayout.Slider(
+                new GUIContent("Squash", "Y-axis squeeze / wider XZ-style keys. 0 = off, 1 = full YAML-style, 2 = double deviation."),
                 squashAmount,
+                0f,
+                2f);
+            stretchAmount = EditorGUILayout.Slider(
+                new GUIContent("Stretch", "Stretch on Y / narrower XZ-style keys. 0 = off, 1 = full YAML-style."),
                 stretchAmount,
-                out s_CurvePosX,
-                out s_CurvePosY,
-                out s_CurvePosZ,
-                out s_CurveScaleX,
-                out s_CurveScaleY,
-                out s_CurveScaleZ);
-
-            s_Target = selected;
-            s_StartLocalPosition = selected.localPosition;
-            s_StartLocalScale = selected.localScale;
-            s_Elapsed = 0f;
-            s_Duration = Mathf.Max(0.05f, duration);
-            s_LastEditorTime = EditorApplication.timeSinceStartup;
-
-            s_Animating = true;
-            EditorApplication.update += OnEditorUpdate;
+                0f,
+                2f);
         }
 
-        /// <summary>
-        /// Puts the jump on the Animation window's clipboard. The clip is only changed when the user pastes there.
-        /// Until other keys are copied, the jump follows the selection, so it can be pasted on one object after another.
-        /// </summary>
-        private void CopyJump(Transform selected)
+        private MotionCurves BuildJump(Transform target, float frameRate)
         {
-            if (selected == null)
-            {
-                return;
-            }
-
-            EditorApplication.update -= FollowSelectionWithCopiedJump;
-            if (PutJumpOnClipboard(selected, true))
-            {
-                copiedJumpState = GetJumpCopyState(selected);
-                EditorApplication.update += FollowSelectionWithCopiedJump;
-            }
-        }
-
-        /// <summary>
-        /// Key values depend on the object, its pose at the current frame, the open clip and the sliders,
-        /// so the copied keys are rebuilt when any of these changes.
-        /// </summary>
-        private void FollowSelectionWithCopiedJump()
-        {
-            if (!AnimationWindowKeyClipboard.HoldsOurKeys)
-            {
-                EditorApplication.update -= FollowSelectionWithCopiedJump;
-                SetJumpMessage(MessageType.None, string.Empty);
-                return;
-            }
-
-            var go = Selection.activeGameObject;
-            var window = AnimationWindowKeyClipboard.FindOpenWindow();
-            if (go == null || s_Animating || (window != null && window.playing))
-            {
-                return;
-            }
-
-            var state = GetJumpCopyState(go.transform);
-            if (state.Equals(copiedJumpState))
-            {
-                return;
-            }
-
-            copiedJumpState = state;
-            if (!PutJumpOnClipboard(go.transform, false))
-            {
-                // Otherwise a paste would still go to the object selected before.
-                AnimationWindowKeyClipboard.ClearOurKeys();
-            }
-        }
-
-        private JumpCopyState GetJumpCopyState(Transform selected)
-        {
-            var window = AnimationWindowKeyClipboard.FindOpenWindow();
-            return new JumpCopyState
-            {
-                Target = selected,
-                Clip = window != null ? window.animationClip : null,
-                Time = window != null ? window.time : 0f,
-                Position = selected.localPosition,
-                Scale = selected.localScale,
-                Settings = (duration, jumpHeight, bounceCount, bounceStrength, squashAmount, stretchAmount)
-            };
-        }
-
-        private struct JumpCopyState : System.IEquatable<JumpCopyState>
-        {
-            public Transform Target;
-            public AnimationClip Clip;
-            public float Time;
-            public Vector3 Position;
-            public Vector3 Scale;
-            public (float, float, int, float, float, float) Settings;
-
-            public bool Equals(JumpCopyState other)
-            {
-                return ReferenceEquals(Target, other.Target)
-                    && ReferenceEquals(Clip, other.Clip)
-                    && Time.Equals(other.Time)
-                    && Position.Equals(other.Position)
-                    && Scale.Equals(other.Scale)
-                    && Settings.Equals(other.Settings);
-            }
-        }
-
-        private bool PutJumpOnClipboard(Transform selected, bool deselectRows)
-        {
-            if (selected is RectTransform)
-            {
-                SetJumpMessage(MessageType.Warning, "UI objects (Rect Transform) are not supported; the jump moves Transform position.");
-                return false;
-            }
-
-            var root = FindNearestAnimationRoot(selected);
-            if (root == null)
-            {
-                SetJumpMessage(
-                    MessageType.Warning,
-                    $"\"{selected.name}\" has no Animation or Animator on it or above it, so there is no clip to paste into.");
-                return false;
-            }
-
-            var window = AnimationWindowKeyClipboard.FindOpenWindow();
-            var openClip = window != null ? window.animationClip : null;
-            var frameRate = GetJumpFrameRate();
-
             BuildBounceSquashStretchCurves(
-                selected,
+                target,
                 duration,
                 jumpHeight,
                 bounceCount,
@@ -171,112 +53,14 @@ namespace AnimationHelper
                 out var scaleX,
                 out var scaleY,
                 out var scaleZ);
-
-            var path = AnimationUtility.CalculateTransformPath(selected, root);
-            var curves = new List<(EditorCurveBinding Binding, AnimationCurve Curve)>();
-            void Add(string property, AnimationCurve curve)
+            return new MotionCurves
             {
-                curves.Add((EditorCurveBinding.FloatCurve(path, typeof(Transform), property), curve));
-            }
-
-            // X and Z do not move. A clip without them needs them, or Unity plays them as 0;
-            // a clip that already animates them must not get flat keys in the middle of that motion.
-            if (!HasCurve(openClip, path, "m_LocalPosition.x"))
-            {
-                Add("m_LocalPosition.x", posX);
-            }
-
-            Add("m_LocalPosition.y", posY);
-            if (!HasCurve(openClip, path, "m_LocalPosition.z"))
-            {
-                Add("m_LocalPosition.z", posZ);
-            }
-
-            Add("m_LocalScale.x", scaleX);
-            Add("m_LocalScale.y", scaleY);
-            Add("m_LocalScale.z", scaleZ);
-
-            if (!AnimationWindowKeyClipboard.TryCopy(curves, frameRate, deselectRows, out var error))
-            {
-                SetJumpMessage(MessageType.Error, $"Copying to the Animation window is not supported in this Unity version. {error}");
-                return false;
-            }
-
-            var message = $"The copied jump will go to \"{selected.name}\". " + (openClip != null
-                ? $"In the Animation window (\"{openClip.name}\"), click the start frame on the ruler and press Ctrl/Cmd+V."
-                : "Open the Animation window on its clip, click the start frame on the ruler and press Ctrl/Cmd+V.");
-            message += "\nSelect another object to paste it there instead.";
-
-            var start = window != null ? window.time : 0f;
-            var existing = openClip != null ? CountKeysBetween(openClip, curves, start, start + posY.keys[^1].time) : 0;
-            if (existing > 0)
-            {
-                message += $"\nAt the current frame the jump lands on {existing} existing key(s). They stay and mix with it.";
-            }
-
-            SetJumpMessage(existing > 0 ? MessageType.Warning : MessageType.Info, message);
-            return true;
+                Position = new[] { posX, posY, posZ },
+                Scale = new[] { scaleX, scaleY, scaleZ }
+            };
         }
 
-        private void SetJumpMessage(MessageType type, string message)
-        {
-            jumpMessageType = type;
-            jumpMessage = message;
-            Repaint();
-        }
-
-        /// <summary>Same root as the Animation window uses: the closest one at or above the object.</summary>
-        private static Transform FindNearestAnimationRoot(Transform t)
-        {
-            while (t != null && !IsAnimationRoot(t))
-            {
-                t = t.parent;
-            }
-
-            return t;
-        }
-
-        private static float GetJumpFrameRate()
-        {
-            var window = AnimationWindowKeyClipboard.FindOpenWindow();
-            return window != null && window.animationClip != null ? window.animationClip.frameRate : DefaultFrameRate;
-        }
-
-        private static bool HasCurve(AnimationClip clip, string path, string property)
-        {
-            return clip != null
-                && AnimationUtility.GetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), property)) != null;
-        }
-
-        private static int CountKeysBetween(
-            AnimationClip clip,
-            List<(EditorCurveBinding Binding, AnimationCurve Curve)> curves,
-            float start,
-            float end)
-        {
-            const float tolerance = 0.0001f;
-            var count = 0;
-            foreach (var (binding, _) in curves)
-            {
-                var existing = AnimationUtility.GetEditorCurve(clip, binding);
-                if (existing == null)
-                {
-                    continue;
-                }
-
-                foreach (var key in existing.keys)
-                {
-                    if (key.time >= start - tolerance && key.time <= end + tolerance)
-                    {
-                        count++;
-                    }
-                }
-            }
-
-            return count;
-        }
-
-        private void ResetToDefaults()
+        private void ResetJumpToDefaults()
         {
             jumpHeight = DefaultJumpHeight;
             duration = DefaultDuration;
@@ -284,13 +68,6 @@ namespace AnimationHelper
             stretchAmount = DefaultStretch;
             bounceCount = DefaultBounceCount;
             bounceStrength = DefaultBounceStrength;
-            EditorPrefs.SetFloat(PrefsHeight, jumpHeight);
-            EditorPrefs.SetFloat(PrefsDuration, duration);
-            EditorPrefs.SetFloat(PrefsSquash, squashAmount);
-            EditorPrefs.SetFloat(PrefsStretch, stretchAmount);
-            EditorPrefs.SetInt(PrefsBounceCount, bounceCount);
-            EditorPrefs.SetFloat(PrefsBounceStrength, bounceStrength);
-            Repaint();
         }
 
         /// <summary>Fraction of the timeline where the main jump arc lands (sin reaches 0). After this, only the smaller ground bounces play.</summary>

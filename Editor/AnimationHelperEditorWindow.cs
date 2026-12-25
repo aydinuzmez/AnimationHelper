@@ -5,7 +5,7 @@ using UnityEngine;
 namespace AnimationHelper
 {
     /// <summary>
-    /// Animation Helper: product jump — local Y arc + bounces, squash/stretch; copied to the Animation window.
+    /// Animation Helper: ready-made motions to paste in the Animation window, VFX, hierarchy and PSD tools.
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow : EditorWindow
     {
@@ -16,7 +16,6 @@ namespace AnimationHelper
         private const string PrefsStretch = "AnimationHelper.Prefs.Stretch";
         private const string PrefsBounceCount = "AnimationHelper.Prefs.BounceCount";
         private const string PrefsBounceStrength = "AnimationHelper.Prefs.BounceStrength";
-        private const string PrefsFoldJump = "AnimationHelper.Prefs.FoldJump";
         private const string PrefsHelperTab = "AnimationHelper.Prefs.HelperTab";
         private const string PrefsHelperTabVfxMigration = "AnimationHelper.Prefs.HelperTabVfxMigrationDone";
         private const string PrefsExternalPsdPath = "AnimationHelper.Prefs.ExternalPsdFullPath";
@@ -69,15 +68,16 @@ namespace AnimationHelper
         /// <summary>Secondary row buttons (browse, clear).</summary>
         private const float ButtonHeightStandard = 22f;
 
-        private float jumpHeight = DefaultJumpHeight;
-        private float duration = DefaultDuration;
-        private float squashAmount = DefaultSquash;
-        private float stretchAmount = DefaultStretch;
-        private int bounceCount = DefaultBounceCount;
-        private float bounceStrength = DefaultBounceStrength;
-        private string jumpMessage = string.Empty;
-        private MessageType jumpMessageType = MessageType.None;
-        private JumpCopyState copiedJumpState;
+        // Serialized so that Undo covers them; EditorPrefs still holds the last used values.
+        [SerializeField] private float jumpHeight = DefaultJumpHeight;
+        [SerializeField] private float duration = DefaultDuration;
+        [SerializeField] private float squashAmount = DefaultSquash;
+        [SerializeField] private float stretchAmount = DefaultStretch;
+        [SerializeField] private int bounceCount = DefaultBounceCount;
+        [SerializeField] private float bounceStrength = DefaultBounceStrength;
+        private string motionMessage = string.Empty;
+        private MessageType motionMessageType = MessageType.None;
+        private MotionCopyState copiedMotionState;
 
         /// <summary>Scene pick mode: create (selectionName)AnimPos at click, then (selectionName)Base wrapper.</summary>
         private static bool s_HierarchyAwaitingScenePickReparent;
@@ -191,20 +191,6 @@ namespace AnimationHelper
             EditorGUILayout.Space(SpacingAfterSectionTitle);
         }
 
-        private static Transform s_Target;
-        private static Vector3 s_StartLocalPosition;
-        private static Vector3 s_StartLocalScale;
-        private static float s_Elapsed;
-        private static float s_Duration;
-        private static AnimationCurve s_CurvePosX;
-        private static AnimationCurve s_CurvePosY;
-        private static AnimationCurve s_CurvePosZ;
-        private static AnimationCurve s_CurveScaleX;
-        private static AnimationCurve s_CurveScaleY;
-        private static AnimationCurve s_CurveScaleZ;
-        private static bool s_Animating;
-        private static double s_LastEditorTime;
-
         [MenuItem("Tools/Animation Helper")]
         private static void Open()
         {
@@ -220,6 +206,8 @@ namespace AnimationHelper
             stretchAmount = EditorPrefs.GetFloat(PrefsStretch, DefaultStretch);
             bounceCount = EditorPrefs.GetInt(PrefsBounceCount, DefaultBounceCount);
             bounceStrength = EditorPrefs.GetFloat(PrefsBounceStrength, DefaultBounceStrength);
+
+            LoadMotionPrefs();
 
             externalPsdFullPath = EditorPrefs.GetString(PrefsExternalPsdPath, string.Empty);
 
@@ -248,6 +236,7 @@ namespace AnimationHelper
 
             SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
             SceneView.duringSceneGui += HierarchyScenePickReparentGui;
+            Undo.undoRedoPerformed += OnMotionUndoRedo;
         }
 
         /// <summary>
@@ -271,7 +260,9 @@ namespace AnimationHelper
 
         private void OnDisable()
         {
-            EditorApplication.update -= FollowSelectionWithCopiedJump;
+            Undo.undoRedoPerformed -= OnMotionUndoRedo;
+            StopPreview();
+            EditorApplication.update -= FollowSelectionWithCopiedMotion;
             SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
             CancelScenePickReparentCore();
         }
@@ -286,76 +277,6 @@ namespace AnimationHelper
             }
 
             Repaint();
-        }
-
-        private void OnDestroy()
-        {
-            if (s_Animating && s_Target != null)
-            {
-                s_Target.localPosition = s_StartLocalPosition;
-                s_Target.localScale = s_StartLocalScale;
-            }
-
-            StopAnimation();
-        }
-
-        private static void OnEditorUpdate()
-        {
-            if (!s_Animating || s_Target == null)
-            {
-                StopAnimation();
-                return;
-            }
-
-            var now = EditorApplication.timeSinceStartup;
-            var dt = (float)(now - s_LastEditorTime);
-            s_LastEditorTime = now;
-            if (dt > 0.12f)
-            {
-                dt = 0.12f;
-            }
-
-            s_Elapsed += dt;
-            var tClip = Mathf.Clamp(s_Elapsed, 0f, s_Duration);
-
-            s_Target.localPosition = new Vector3(
-                s_CurvePosX.Evaluate(tClip),
-                s_CurvePosY.Evaluate(tClip),
-                s_CurvePosZ.Evaluate(tClip));
-
-            s_Target.localScale = new Vector3(
-                s_CurveScaleX.Evaluate(tClip),
-                s_CurveScaleY.Evaluate(tClip),
-                s_CurveScaleZ.Evaluate(tClip));
-
-            RepaintOpenWindow();
-
-            if (s_Elapsed >= s_Duration)
-            {
-                s_Target.localPosition = s_StartLocalPosition;
-                s_Target.localScale = s_StartLocalScale;
-                StopAnimation();
-            }
-        }
-
-        private static void RepaintOpenWindow()
-        {
-            var windows = Resources.FindObjectsOfTypeAll<AnimationHelperEditorWindow>();
-            for (var i = 0; i < windows.Length; i++)
-            {
-                windows[i].Repaint();
-            }
-        }
-
-        private static void StopAnimation()
-        {
-            if (s_Animating)
-            {
-                EditorApplication.update -= OnEditorUpdate;
-            }
-
-            s_Animating = false;
-            s_Target = null;
         }
 
         private void OnGUI()
@@ -431,89 +352,7 @@ namespace AnimationHelper
 
             if (helperTab == 0)
             {
-                var foldJump = EditorPrefs.GetBool(PrefsFoldJump, true);
-                var foldJumpPrev = foldJump;
-                foldJump = EditorGUILayout.BeginFoldoutHeaderGroup(
-                    foldJump,
-                    new GUIContent(
-                        "Jump",
-                        "Local Y arc + bounces, squash/stretch. Copy, then paste in the Animation window."));
-                if (foldJump != foldJumpPrev)
-                {
-                    EditorPrefs.SetBool(PrefsFoldJump, foldJump);
-                }
-
-                if (foldJump)
-                {
-                    EditorGUI.indentLevel++;
-
-                    jumpHeight = EditorGUILayout.Slider("Height (local Y)", jumpHeight, 0.05f, 2f);
-                    duration = EditorGUILayout.Slider("Duration (s)", duration, 0.1f, 2f);
-                    bounceCount = EditorGUILayout.IntSlider(
-                        new GUIContent("Bounce count", "0 = main sine jump only. 1+ = small sequential bounces after landing (near ground)."),
-                        bounceCount,
-                        0,
-                        8);
-                    bounceStrength = EditorGUILayout.Slider(
-                        new GUIContent("Bounce strength", "Extra bounce amplitude (after normalized peak)."),
-                        bounceStrength,
-                        0f,
-                        1f);
-
-                    EditorGUILayout.Space(SpacingJumpSubsection);
-                    EditorGUILayout.LabelField("Squash & stretch", EditorStyles.boldLabel);
-                    squashAmount = EditorGUILayout.Slider(
-                        new GUIContent("Squash", "Y-axis squeeze / wider XZ-style keys. 0 = off, 1 = full YAML-style, 2 = double deviation."),
-                        squashAmount,
-                        0f,
-                        2f);
-                    stretchAmount = EditorGUILayout.Slider(
-                        new GUIContent("Stretch", "Stretch on Y / narrower XZ-style keys. 0 = off, 1 = full YAML-style."),
-                        stretchAmount,
-                        0f,
-                        2f);
-
-                    EditorGUILayout.Space(SpacingSubsection);
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        using (new EditorGUI.DisabledScope(s_Animating || go == null))
-                        {
-                            if (GUILayout.Button("Preview", GUILayout.Height(ButtonHeightPrimary)))
-                            {
-                                PlayJump(go.transform);
-                            }
-                        }
-
-                        using (new EditorGUI.DisabledScope(s_Animating || go == null))
-                        {
-                            if (GUILayout.Button(
-                                new GUIContent("Copy", "Then press Ctrl/Cmd+V in the Animation window."),
-                                GUILayout.Height(ButtonHeightPrimary)))
-                            {
-                                // The message changes the layout, so it must not appear during this GUI event.
-                                var jumpTarget = go.transform;
-                                EditorApplication.delayCall += () => CopyJump(jumpTarget);
-                            }
-                        }
-
-                        using (new EditorGUI.DisabledScope(s_Animating))
-                        {
-                            if (GUILayout.Button("Reset", GUILayout.Height(ButtonHeightPrimary)))
-                            {
-                                ResetToDefaults();
-                            }
-                        }
-                    }
-
-                    if (!string.IsNullOrEmpty(jumpMessage))
-                    {
-                        EditorGUILayout.HelpBox(jumpMessage, jumpMessageType);
-                    }
-
-                    EditorGUI.indentLevel--;
-                }
-
-                EditorGUILayout.EndFoldoutHeaderGroup();
+                DrawAnimationTab(go);
             }
 
             if (helperTab == 1)
@@ -533,12 +372,7 @@ namespace AnimationHelper
 
             if (EditorGUI.EndChangeCheck())
             {
-                EditorPrefs.SetFloat(PrefsHeight, jumpHeight);
-                EditorPrefs.SetFloat(PrefsDuration, duration);
-                EditorPrefs.SetFloat(PrefsSquash, squashAmount);
-                EditorPrefs.SetFloat(PrefsStretch, stretchAmount);
-                EditorPrefs.SetInt(PrefsBounceCount, bounceCount);
-                EditorPrefs.SetFloat(PrefsBounceStrength, bounceStrength);
+                SaveMotionPrefs();
 
                 EditorPrefs.SetBool(PrefsPsdExportUseSubfolder, psdExportUseSubfolder);
                 EditorPrefs.SetString(PrefsPsdSortingLayerName, psdSortingLayerName);
@@ -568,7 +402,10 @@ namespace AnimationHelper
             else if (s_Animating)
             {
                 EditorGUILayout.Space(SpacingStackedHelpBox);
-                EditorGUILayout.LabelField("Preview playing…", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField(
+                    $"Previewing \"{(s_Target != null ? s_Target.name : string.Empty)}\"" +
+                    (s_PreviewPaused ? " — paused while you are in the Animation window" : "…"),
+                    EditorStyles.wordWrappedMiniLabel);
             }
 
             GUILayout.Space(WindowPaddingV);
