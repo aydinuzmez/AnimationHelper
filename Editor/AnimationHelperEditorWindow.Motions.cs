@@ -299,10 +299,11 @@ namespace AnimationHelper
             {
                 using (new EditorGUI.DisabledScope(!s_Animating && Selection.activeTransform == null))
                 {
-                    var label = s_Animating
-                        ? new GUIContent("Stop", "Puts the objects back as they were.")
-                        : new GUIContent("Preview", "Loops until stopped. Settings can be changed while it plays.");
-                    if (DrawFooterButton(label, 100f))
+                    const float width = 100f;
+                    var clicked = s_Animating
+                        ? DrawRunningButton(new GUIContent("Stop", "Puts the objects back as they were."), width)
+                        : DrawFooterButton(new GUIContent("Preview", "Loops until stopped. Settings can be changed while it plays."), width);
+                    if (clicked)
                     {
                         // Starting and stopping move objects, so they must not happen during this GUI event.
                         EditorApplication.delayCall += TogglePreview;

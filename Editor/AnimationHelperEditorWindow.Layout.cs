@@ -8,7 +8,7 @@ namespace AnimationHelper
 {
     /// <summary>
     /// The frame all tabs share: one row of tabs, a scrolling body, and a fixed footer with one status line and the
-    /// tab's buttons. The accent colour marks only the open tab and the tab's main button.
+    /// tab's buttons. The accent colour marks only the open tab and the tab's main button; orange means running.
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow
     {
@@ -30,6 +30,9 @@ namespace AnimationHelper
 
         private static readonly Color AccentColor = new Color32(0x3A, 0x79, 0xBB, 0xFF);
         private static readonly Color AccentPressedColor = new Color32(0x2F, 0x64, 0x9C, 0xFF);
+
+        private static readonly Color RunningColor = new Color32(0xBF, 0x5B, 0x17, 0xFF);
+        private static readonly Color RunningPressedColor = new Color32(0x9C, 0x49, 0x10, 0xFF);
 
         private static Color LineColor => EditorGUIUtility.isProSkin
             ? new Color32(0x23, 0x23, 0x23, 0xFF)
@@ -223,10 +226,21 @@ namespace AnimationHelper
                 return GUILayout.Button(content, GUILayout.Height(FooterButtonHeight));
             }
 
-            var rect = GUILayoutUtility.GetRect(content, GUI.skin.button, GUILayout.Height(FooterButtonHeight), GUILayout.ExpandWidth(true));
+            return DrawColoredButton(content, AccentColor, AccentPressedColor, GUILayout.ExpandWidth(true));
+        }
+
+        /// <summary>Stops something that is running now.</summary>
+        private static bool DrawRunningButton(GUIContent content, float width)
+        {
+            return DrawColoredButton(content, RunningColor, RunningPressedColor, GUILayout.Width(width));
+        }
+
+        private static bool DrawColoredButton(GUIContent content, Color color, Color pressedColor, GUILayoutOption width)
+        {
+            var rect = GUILayoutUtility.GetRect(content, GUI.skin.button, GUILayout.Height(FooterButtonHeight), width);
             var pressed = rect.Contains(Event.current.mousePosition) && GUIUtility.hotControl != 0;
             var clicked = GUI.Button(rect, new GUIContent(string.Empty, content.tooltip), GUIStyle.none);
-            DrawRounded(rect, pressed ? AccentPressedColor : AccentColor);
+            DrawRounded(rect, pressed ? pressedColor : color);
             DrawText(rect, new GUIContent(content.text), CenteredTextStyle, Color.white);
             return clicked;
         }
