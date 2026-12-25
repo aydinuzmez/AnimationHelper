@@ -26,11 +26,15 @@ namespace AnimationHelper
         private const string PrefsPsdExportUseSubfolder = "AnimationHelper.Prefs.PsdExportUseSubfolder";
         private const string PrefsPsdSortingLayerName = "AnimationHelper.Prefs.PsdSortingLayerName";
         private const string PrefsPsdPixelsPerUnit = "AnimationHelper.Prefs.PsdPixelsPerUnit";
+        private const string PrefsPsdPixelsPerUnitMigration = "AnimationHelper.Prefs.PsdPixelsPerUnitMigrationDone";
         private const string PrefsHierarchySortingLayerName = "AnimationHelper.Prefs.HierarchySortingLayerName";
         private const string PrefsHierarchySortingOrder = "AnimationHelper.Prefs.HierarchySortingOrder";
         private const string PrefsHierarchyIncludeChildren = "AnimationHelper.Prefs.HierarchyIncludeChildren";
 
         private static readonly string[] HelperTabNames = { "Animation", "VFX", "Hierarchy", "PSD" };
+
+        /// <summary>Default PPU of earlier versions, which stored it without the user choosing it.</summary>
+        private const float LegacyDefaultPsdPixelsPerUnit = 100f;
 
         private const float DefaultJumpHeight = 1f;
         private const float DefaultDuration = 0.7f;
@@ -241,6 +245,7 @@ namespace AnimationHelper
             externalPsdFullPath = EditorPrefs.GetString(PrefsExternalPsdPath, string.Empty);
 
             psdSortingLayerName = EditorPrefs.GetString(PrefsPsdSortingLayerName, "Default");
+            MigrateLegacyPsdPixelsPerUnit();
             psdPixelsPerUnit = EditorPrefs.GetFloat(PrefsPsdPixelsPerUnit, PsdLayerPngExporter.DefaultSpritePixelsPerUnit);
             if (psdPixelsPerUnit <= 0f)
             {
@@ -264,6 +269,25 @@ namespace AnimationHelper
 
             SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
             SceneView.duringSceneGui += HierarchyScenePickReparentGui;
+        }
+
+        /// <summary>
+        /// Runs once per machine: drops a stored PPU equal to the old default so the current default applies.
+        /// A 100 entered afterwards is kept.
+        /// </summary>
+        private static void MigrateLegacyPsdPixelsPerUnit()
+        {
+            if (EditorPrefs.GetBool(PrefsPsdPixelsPerUnitMigration, false))
+            {
+                return;
+            }
+
+            if (Mathf.Approximately(EditorPrefs.GetFloat(PrefsPsdPixelsPerUnit, 0f), LegacyDefaultPsdPixelsPerUnit))
+            {
+                EditorPrefs.DeleteKey(PrefsPsdPixelsPerUnit);
+            }
+
+            EditorPrefs.SetBool(PrefsPsdPixelsPerUnitMigration, true);
         }
 
         private void OnDisable()
@@ -595,7 +619,6 @@ namespace AnimationHelper
 
                 EditorPrefs.SetBool(PrefsPsdExportUseSubfolder, psdExportUseSubfolder);
                 EditorPrefs.SetString(PrefsPsdSortingLayerName, psdSortingLayerName);
-                EditorPrefs.SetFloat(PrefsPsdPixelsPerUnit, psdPixelsPerUnit);
                 EditorPrefs.SetString(PrefsHierarchySortingLayerName, hierarchySortingLayerName);
                 EditorPrefs.SetInt(PrefsHierarchySortingOrder, hierarchySortingOrder);
                 EditorPrefs.SetBool(PrefsHierarchyIncludeChildren, hierarchyIncludeChildren);

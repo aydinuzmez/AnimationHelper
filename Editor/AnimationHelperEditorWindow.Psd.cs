@@ -53,13 +53,11 @@ namespace AnimationHelper
             DrawSectionTitle("PNG output");
             using (new EditorGUILayout.HorizontalScope())
             {
-                // PrefixLabel + field + button lines up with Inspector rows: the value column starts where it does for a Sprite field.
-                EditorGUILayout.PrefixLabel(
+                // Label goes on the field itself: a separate PrefixLabel reserves the label width twice and overflows the window.
+                psdExportFolderAsset = EditorGUILayout.ObjectField(
                     new GUIContent(
                         "Folder (Assets)",
-                        "Drag a folder from the Project window or use Browse to pick a path under Assets."));
-                psdExportFolderAsset = EditorGUILayout.ObjectField(
-                    GUIContent.none,
+                        "Drag a folder from the Project window or use Browse to pick a path under Assets."),
                     psdExportFolderAsset,
                     typeof(DefaultAsset),
                     false,
