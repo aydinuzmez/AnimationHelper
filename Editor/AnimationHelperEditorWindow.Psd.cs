@@ -175,7 +175,7 @@ namespace AnimationHelper
             var newPpu = EditorGUILayout.FloatField(
                 new GUIContent(
                     "Pixels Per Unit",
-                    "Pixels Per Unit applied to exported layer Sprites and used to position hierarchy GameObjects (default: 100)."),
+                    "Pixels Per Unit applied to exported layer Sprites and used to position hierarchy GameObjects (default: 156)."),
                 psdPixelsPerUnit);
             if (EditorGUI.EndChangeCheck())
             {

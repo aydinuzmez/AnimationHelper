@@ -13,7 +13,7 @@ namespace AnimationHelper
     /// </summary>
     internal static class PsdLayerPngExporter
     {
-        internal const float DefaultSpritePixelsPerUnit = 100f;
+        internal const float DefaultSpritePixelsPerUnit = 156f;
 
         /// <summary>
         /// Output folder must be under Assets (e.g. Assets/PsdExternalImport/foo_layers).
