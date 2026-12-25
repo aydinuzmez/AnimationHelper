@@ -5,19 +5,17 @@ using UnityEngine;
 namespace AnimationHelper
 {
     /// <summary>
-    /// Animation Helper: product jump — local Y sine + bounce; squash/stretch; write to clip.
+    /// Animation Helper: product jump — local Y arc + bounces, squash/stretch; copied to the Animation window.
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow : EditorWindow
     {
         private const string WindowTitle = "Animation Helper";
         private const string PrefsHeight = "AnimationHelper.Prefs.Height";
         private const string PrefsDuration = "AnimationHelper.Prefs.Duration";
-        private const string PrefsClipGuid = "AnimationHelper.Prefs.TargetClipGuid";
         private const string PrefsSquash = "AnimationHelper.Prefs.Squash";
         private const string PrefsStretch = "AnimationHelper.Prefs.Stretch";
         private const string PrefsBounceCount = "AnimationHelper.Prefs.BounceCount";
         private const string PrefsBounceStrength = "AnimationHelper.Prefs.BounceStrength";
-        private const string PrefsPosSamples = "AnimationHelper.Prefs.PosSamples";
         private const string PrefsFoldJump = "AnimationHelper.Prefs.FoldJump";
         private const string PrefsHelperTab = "AnimationHelper.Prefs.HelperTab";
         private const string PrefsHelperTabVfxMigration = "AnimationHelper.Prefs.HelperTabVfxMigrationDone";
@@ -42,9 +40,7 @@ namespace AnimationHelper
         private const float DefaultStretch = 0.2f;
         private const int DefaultBounceCount = 2;
         private const float DefaultBounceStrength = 0.45f;
-        private const int DefaultPosSamples = 80;
-        private const int MinPosSamples = 12;
-        private const int MaxPosSamples = 160;
+        private const float DefaultFrameRate = 60f;
 
         /// <summary>Vertical spacing between Hierarchy cards (including under tabs).</summary>
         private const float HierarchySectionSpacing = 10f;
@@ -67,7 +63,7 @@ namespace AnimationHelper
         /// <summary>Tight vertical gap inside Inspector-style foldouts (Animation tab).</summary>
         private const float SpacingJumpSubsection = 6f;
 
-        /// <summary>Primary action buttons (Jump/Save, Build hierarchy).</summary>
+        /// <summary>Primary action buttons (Preview/Copy, Build hierarchy).</summary>
         private const float ButtonHeightPrimary = 28f;
 
         /// <summary>Secondary row buttons (browse, clear).</summary>
@@ -79,8 +75,9 @@ namespace AnimationHelper
         private float stretchAmount = DefaultStretch;
         private int bounceCount = DefaultBounceCount;
         private float bounceStrength = DefaultBounceStrength;
-        private int positionSamples = DefaultPosSamples;
-        private AnimationClip targetClip;
+        private string jumpMessage = string.Empty;
+        private MessageType jumpMessageType = MessageType.None;
+        private JumpCopyState copiedJumpState;
 
         /// <summary>Scene pick mode: create (selectionName)AnimPos at click, then (selectionName)Base wrapper.</summary>
         private static bool s_HierarchyAwaitingScenePickReparent;
@@ -223,17 +220,6 @@ namespace AnimationHelper
             stretchAmount = EditorPrefs.GetFloat(PrefsStretch, DefaultStretch);
             bounceCount = EditorPrefs.GetInt(PrefsBounceCount, DefaultBounceCount);
             bounceStrength = EditorPrefs.GetFloat(PrefsBounceStrength, DefaultBounceStrength);
-            positionSamples = Mathf.Clamp(EditorPrefs.GetInt(PrefsPosSamples, DefaultPosSamples), MinPosSamples, MaxPosSamples);
-
-            var guid = EditorPrefs.GetString(PrefsClipGuid, string.Empty);
-            if (!string.IsNullOrEmpty(guid))
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                if (!string.IsNullOrEmpty(path))
-                {
-                    targetClip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
-                }
-            }
 
             externalPsdFullPath = EditorPrefs.GetString(PrefsExternalPsdPath, string.Empty);
 
@@ -285,6 +271,7 @@ namespace AnimationHelper
 
         private void OnDisable()
         {
+            EditorApplication.update -= FollowSelectionWithCopiedJump;
             SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
             CancelScenePickReparentCore();
         }
@@ -404,50 +391,9 @@ namespace AnimationHelper
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
             GUILayout.Space(WindowPaddingV);
 
-            EditorGUILayout.HelpBox(
-                "Animation Helper — Jump: first a single sine arc (until landing), then ground bounces; squash/stretch. Amplitude decreases each bounce.",
-                MessageType.Info);
-
-            EditorGUILayout.Space(SpacingMajorBlock);
-
             var go = Selection.activeGameObject;
 
             EditorGUI.BeginChangeCheck();
-
-            DrawSectionTitle("Target");
-            targetClip = (AnimationClip)EditorGUILayout.ObjectField("Animation clip", targetClip, typeof(AnimationClip), false);
-            if (go != null)
-            {
-                EditorGUILayout.LabelField("Animation target", go.name, EditorStyles.miniLabel);
-                if (TryGetTargetSortingInfo(go, out var currentSortingLayer, out var currentSortingOrder))
-                {
-                    EditorGUILayout.LabelField(
-                        "Sorting",
-                        $"{currentSortingLayer} (Order: {currentSortingOrder})",
-                        EditorStyles.miniLabel);
-                }
-
-                if (TryGetClipBindingPathForJump(go.transform, out var bindingPath, out _))
-                {
-                    EditorGUILayout.LabelField(
-                        "Clip path (relative to Animator root)",
-                        string.IsNullOrEmpty(bindingPath) ? "«» (Animator root)" : $"\"{bindingPath}\"",
-                        EditorStyles.miniLabel);
-                }
-                else
-                {
-                    EditorGUILayout.LabelField(
-                        "Clip path (relative to Animator root)",
-                        "— recording needs Animator or Animation above; preview still uses the selected object",
-                        EditorStyles.miniLabel);
-                }
-            }
-            else
-            {
-                EditorGUILayout.LabelField("Selected object", "—");
-            }
-
-            EditorGUILayout.Space(SpacingMajorBlock);
 
             if (!EditorPrefs.GetBool(PrefsHelperTabVfxMigration, false))
             {
@@ -491,7 +437,7 @@ namespace AnimationHelper
                     foldJump,
                     new GUIContent(
                         "Jump",
-                        "Local Y sine arc + bounces; squash/stretch; write curves to the clip."));
+                        "Local Y arc + bounces, squash/stretch. Copy, then paste in the Animation window."));
                 if (foldJump != foldJumpPrev)
                 {
                     EditorPrefs.SetBool(PrefsFoldJump, foldJump);
@@ -527,36 +473,26 @@ namespace AnimationHelper
                         0f,
                         2f);
 
-                    EditorGUILayout.Space(SpacingJumpSubsection);
-                    EditorGUILayout.LabelField("Y curve (reduce)", EditorStyles.boldLabel);
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        positionSamples = EditorGUILayout.IntSlider(
-                            new GUIContent(
-                                "Sample count",
-                                "Samples for local position Y. Lower = fewer keys (reduce), higher = denser / smoother curve."),
-                            positionSamples,
-                            MinPosSamples,
-                            MaxPosSamples);
-                        EditorGUILayout.LabelField($"{positionSamples + 1} keys", GUILayout.Width(76));
-                    }
-
                     EditorGUILayout.Space(SpacingSubsection);
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         using (new EditorGUI.DisabledScope(s_Animating || go == null))
                         {
-                            if (GUILayout.Button("Jump", GUILayout.Height(ButtonHeightPrimary)))
+                            if (GUILayout.Button("Preview", GUILayout.Height(ButtonHeightPrimary)))
                             {
                                 PlayJump(go.transform);
                             }
                         }
 
-                        using (new EditorGUI.DisabledScope(s_Animating || go == null || targetClip == null))
+                        using (new EditorGUI.DisabledScope(s_Animating || go == null))
                         {
-                            if (GUILayout.Button("Save", GUILayout.Height(ButtonHeightPrimary)))
+                            if (GUILayout.Button(
+                                new GUIContent("Copy", "Then press Ctrl/Cmd+V in the Animation window."),
+                                GUILayout.Height(ButtonHeightPrimary)))
                             {
-                                SaveJumpIntoExistingClip(go.transform);
+                                // The message changes the layout, so it must not appear during this GUI event.
+                                var jumpTarget = go.transform;
+                                EditorApplication.delayCall += () => CopyJump(jumpTarget);
                             }
                         }
 
@@ -567,6 +503,11 @@ namespace AnimationHelper
                                 ResetToDefaults();
                             }
                         }
+                    }
+
+                    if (!string.IsNullOrEmpty(jumpMessage))
+                    {
+                        EditorGUILayout.HelpBox(jumpMessage, jumpMessageType);
                     }
 
                     EditorGUI.indentLevel--;
@@ -592,23 +533,12 @@ namespace AnimationHelper
 
             if (EditorGUI.EndChangeCheck())
             {
-                if (targetClip != null)
-                {
-                    var path = AssetDatabase.GetAssetPath(targetClip);
-                    EditorPrefs.SetString(PrefsClipGuid, AssetDatabase.AssetPathToGUID(path));
-                }
-                else
-                {
-                    EditorPrefs.DeleteKey(PrefsClipGuid);
-                }
-
                 EditorPrefs.SetFloat(PrefsHeight, jumpHeight);
                 EditorPrefs.SetFloat(PrefsDuration, duration);
                 EditorPrefs.SetFloat(PrefsSquash, squashAmount);
                 EditorPrefs.SetFloat(PrefsStretch, stretchAmount);
                 EditorPrefs.SetInt(PrefsBounceCount, bounceCount);
                 EditorPrefs.SetFloat(PrefsBounceStrength, bounceStrength);
-                EditorPrefs.SetInt(PrefsPosSamples, positionSamples);
 
                 EditorPrefs.SetBool(PrefsPsdExportUseSubfolder, psdExportUseSubfolder);
                 EditorPrefs.SetString(PrefsPsdSortingLayerName, psdSortingLayerName);
