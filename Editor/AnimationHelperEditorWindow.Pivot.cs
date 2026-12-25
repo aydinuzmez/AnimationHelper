@@ -9,16 +9,18 @@ using UnityEngine.SceneManagement;
 namespace AnimationHelper
 {
     /// <summary>
-    /// Pivot tab. An object gets two parents: Base holds the place and the rotation, AnimPos below it starts at zero
+    /// Pivot tab. An object gets two parents: Base holds the place and the rotation, Anim below it starts at zero
     /// and is the one to animate. The artwork keeps only its distance to the pivot and its own scale. The user can
-    /// choose other name endings than "Base" and "AnimPos".
+    /// choose other name endings than "Base" and "Anim".
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow
     {
         private const string PrefsPivotBaseEnding = "AnimationHelper.Prefs.PivotBaseEnding";
-        private const string PrefsPivotAnimPosEnding = "AnimationHelper.Prefs.PivotAnimPosEnding";
+        private const string PrefsPivotAnimEnding = "AnimationHelper.Prefs.PivotAnimEnding";
         private const string DefaultBaseEnding = "Base";
-        private const string DefaultAnimPosEnding = "AnimPos";
+        private const string DefaultAnimEnding = "Anim";
+        /// <summary>The default of earlier versions, used all over the existing prefabs.</summary>
+        private const string LegacyAnimEnding = "AnimPos";
 
         private static readonly string[] PositionProperties = { "m_LocalPosition", "m_AnchoredPosition" };
         private static readonly string[] PositionAndRotationProperties =
@@ -32,16 +34,16 @@ namespace AnimationHelper
             public GameObject Selected;
             /// <summary>Set when the selection already is a pivot, which is then moved.</summary>
             public Transform Base;
-            public Transform AnimPos;
+            public Transform Anim;
             public string BaseName;
-            public string AnimPosName;
+            public string AnimName;
             /// <summary>Clip paths that go through the object and get longer by the two new parents.</summary>
             public readonly List<BrokenClipPath> ClipPaths = new List<BrokenClipPath>();
             /// <summary>Clips whose own position or rotation keys do not fit the new place.</summary>
             public readonly HashSet<AnimationClip> UnfitClips = new HashSet<AnimationClip>();
 
-            public bool IsMove => AnimPos != null;
-            public Transform Frame => IsMove ? AnimPos : Selected.transform;
+            public bool IsMove => Anim != null;
+            public Transform Frame => IsMove ? Anim : Selected.transform;
         }
 
         private PivotPlan pivotPlan;
@@ -56,7 +58,7 @@ namespace AnimationHelper
 
         private static string BaseEnding => GetPivotEnding(PrefsPivotBaseEnding, DefaultBaseEnding);
 
-        private static string AnimPosEnding => GetPivotEnding(PrefsPivotAnimPosEnding, DefaultAnimPosEnding);
+        private static string AnimEnding => GetPivotEnding(PrefsPivotAnimEnding, DefaultAnimEnding);
 
         private static string GetPivotEnding(string prefsKey, string defaultEnding)
         {
@@ -78,17 +80,18 @@ namespace AnimationHelper
             }
         }
 
-        /// <summary>The default endings always count, so pivots made before the user chose others are still found.</summary>
+        /// <summary>The default endings and the old "AnimPos" always count, so pivots made before the user chose others are still found.</summary>
         private static bool IsBaseName(string objectName)
         {
             return objectName.EndsWith(BaseEnding, StringComparison.Ordinal)
                 || objectName.EndsWith(DefaultBaseEnding, StringComparison.Ordinal);
         }
 
-        private static bool IsAnimPosName(string objectName)
+        private static bool IsAnimName(string objectName)
         {
-            return objectName.EndsWith(AnimPosEnding, StringComparison.Ordinal)
-                || objectName.EndsWith(DefaultAnimPosEnding, StringComparison.Ordinal);
+            return objectName.EndsWith(AnimEnding, StringComparison.Ordinal)
+                || objectName.EndsWith(DefaultAnimEnding, StringComparison.Ordinal)
+                || objectName.EndsWith(LegacyAnimEnding, StringComparison.Ordinal);
         }
 
         private void DrawPivotTab(GameObject go)
@@ -101,12 +104,12 @@ namespace AnimationHelper
             }
 
             DrawPivotEndingField("Base ending", PrefsPivotBaseEnding, DefaultBaseEnding);
-            DrawPivotEndingField("Pivot ending", PrefsPivotAnimPosEnding, DefaultAnimPosEnding);
+            DrawPivotEndingField("Pivot ending", PrefsPivotAnimEnding, DefaultAnimEnding);
             EditorGUILayout.Space(GroupSpacing);
 
             var plan = pivotPlan;
             EditorGUILayout.LabelField("Base", plan?.BaseName ?? "–", QuietPathStyle);
-            EditorGUILayout.LabelField("Pivot", plan?.AnimPosName ?? "–", QuietPathStyle);
+            EditorGUILayout.LabelField("Pivot", plan?.AnimName ?? "–", QuietPathStyle);
             EditorGUILayout.LabelField("Object", plan == null ? "–" : GetArtworkName(plan), QuietPathStyle);
             if (plan == null)
             {
@@ -155,7 +158,7 @@ namespace AnimationHelper
                 return plan.Selected != null ? plan.Selected.name : "–";
             }
 
-            return plan.AnimPos.childCount == 1 ? plan.AnimPos.GetChild(0).name : $"{plan.AnimPos.childCount} objects";
+            return plan.Anim.childCount == 1 ? plan.Anim.GetChild(0).name : $"{plan.Anim.childCount} objects";
         }
 
         private static string GetUnfitKeysText(PivotPlan plan)
@@ -254,19 +257,19 @@ namespace AnimationHelper
         {
             var plan = new PivotPlan { Selected = go };
             var t = go.transform;
-            if (TryGetPivotPair(t, out plan.Base, out plan.AnimPos))
+            if (TryGetPivotPair(t, out plan.Base, out plan.Anim))
             {
                 plan.BaseName = plan.Base.name;
-                plan.AnimPosName = plan.AnimPos.name;
+                plan.AnimName = plan.Anim.name;
                 CollectClipsWithKeys(plan.Base, PositionProperties, plan.UnfitClips);
-                CollectChildClipsWithKeys(plan.Base, plan.AnimPos, plan.UnfitClips);
-                CollectChildClipsWithKeys(plan.AnimPos, null, plan.UnfitClips);
+                CollectChildClipsWithKeys(plan.Base, plan.Anim, plan.UnfitClips);
+                CollectChildClipsWithKeys(plan.Anim, null, plan.UnfitClips);
                 return plan;
             }
 
             var stem = GetPivotStemName(go.name);
             plan.BaseName = t.parent != null ? GameObjectUtility.GetUniqueNameForSibling(t.parent, stem + BaseEnding) : stem + BaseEnding;
-            plan.AnimPosName = stem + AnimPosEnding;
+            plan.AnimName = stem + AnimEnding;
             // Base takes the rotation, so rotation keys only stay right when there is none to take.
             CollectClipsWithKeys(
                 t,
@@ -283,44 +286,44 @@ namespace AnimationHelper
             return plan;
         }
 
-        /// <summary>The selection is a pivot when it is an AnimPos below a Base, or a Base with one AnimPos.</summary>
-        private static bool TryGetPivotPair(Transform t, out Transform baseTransform, out Transform animPos)
+        /// <summary>The selection is a pivot when it is an Anim below a Base, or a Base with one Anim.</summary>
+        private static bool TryGetPivotPair(Transform t, out Transform baseTransform, out Transform anim)
         {
             baseTransform = null;
-            animPos = null;
-            if (IsAnimPosName(t.name) && t.parent != null && IsBaseName(t.parent.name))
+            anim = null;
+            if (IsAnimName(t.name) && t.parent != null && IsBaseName(t.parent.name))
             {
                 baseTransform = t.parent;
-                animPos = t;
+                anim = t;
             }
             else if (IsBaseName(t.name))
             {
                 foreach (Transform child in t)
                 {
-                    if (!IsAnimPosName(child.name))
+                    if (!IsAnimName(child.name))
                     {
                         continue;
                     }
 
-                    if (animPos != null)
+                    if (anim != null)
                     {
-                        animPos = null;
+                        anim = null;
                         return false;
                     }
 
-                    animPos = child;
+                    anim = child;
                 }
 
-                baseTransform = animPos != null ? t : null;
+                baseTransform = anim != null ? t : null;
             }
 
-            return animPos != null && animPos.childCount > 0;
+            return anim != null && anim.childCount > 0;
         }
 
-        /// <summary>Drops the pivot endings, so a wrapped object does not get names like "AnimPosAnimPos".</summary>
+        /// <summary>Drops the pivot endings, so a wrapped object does not get names like "AnimAnim".</summary>
         private static string GetPivotStemName(string objectName)
         {
-            var endings = new[] { AnimPosEnding, BaseEnding, DefaultAnimPosEnding, DefaultBaseEnding };
+            var endings = new[] { AnimEnding, BaseEnding, LegacyAnimEnding, DefaultAnimEnding, DefaultBaseEnding };
             var stem = objectName;
             string ending;
             while ((ending = Array.Find(endings, e => stem.EndsWith(e, StringComparison.Ordinal))) != null)
@@ -458,21 +461,21 @@ namespace AnimationHelper
             pivotMessageDetails = null;
             if (plan.IsMove)
             {
-                MovePivot(plan.Base, plan.AnimPos, point);
-                pivotMessage = $"Moved {plan.AnimPosName}";
+                MovePivot(plan.Base, plan.Anim, point);
+                pivotMessage = $"Moved {plan.AnimName}";
                 pivotMessageTarget = go;
             }
             else
             {
-                var animPos = CreatePivot(go.transform, point, plan.BaseName, plan.AnimPosName);
-                pivotMessage = $"Animate {plan.AnimPosName}, it is at zero";
-                pivotMessageTarget = animPos.gameObject;
+                var anim = CreatePivot(go.transform, point, plan.BaseName, plan.AnimName);
+                pivotMessage = $"Animate {plan.AnimName}, it is at zero";
+                pivotMessageTarget = anim.gameObject;
                 if (fixPaths)
                 {
                     FixClipPathsAfterPivot(plan, go.transform);
                 }
 
-                Selection.activeGameObject = animPos.gameObject;
+                Selection.activeGameObject = anim.gameObject;
             }
 
             Undo.SetCurrentGroupName(plan.IsMove ? "Move pivot" : "Create pivot");
@@ -482,10 +485,10 @@ namespace AnimationHelper
         }
 
         /// <summary>
-        /// Puts Base and AnimPos above the object. Works in local space only, so AnimPos is exactly zero and nothing
+        /// Puts Base and Anim above the object. Works in local space only, so Anim is exactly zero and nothing
         /// shifts below a stretched parent.
         /// </summary>
-        private static Transform CreatePivot(Transform t, Vector3 point, string baseName, string animPosName)
+        private static Transform CreatePivot(Transform t, Vector3 point, string baseName, string animName)
         {
             const string undoName = "Create pivot";
             var parent = t.parent;
@@ -506,20 +509,20 @@ namespace AnimationHelper
             baseTransform.localRotation = rotation;
             baseTransform.localScale = Vector3.one;
 
-            var animPos = CreatePivotObject(animPosName, t.gameObject, rect != null);
-            animPos.SetParent(baseTransform, false);
-            animPos.localPosition = Vector3.zero;
-            animPos.localRotation = Quaternion.identity;
-            animPos.localScale = Vector3.one;
+            var anim = CreatePivotObject(animName, t.gameObject, rect != null);
+            anim.SetParent(baseTransform, false);
+            anim.localPosition = Vector3.zero;
+            anim.localRotation = Quaternion.identity;
+            anim.localScale = Vector3.one;
 
             baseTransform.SetSiblingIndex(t.GetSiblingIndex());
 
-            // Both, not only Base: otherwise undo deletes AnimPos while the object is still below it, and the object with it.
+            // Both, not only Base: otherwise undo deletes Anim while the object is still below it, and the object with it.
             Undo.RegisterCreatedObjectUndo(baseTransform.gameObject, undoName);
-            Undo.RegisterCreatedObjectUndo(animPos.gameObject, undoName);
+            Undo.RegisterCreatedObjectUndo(anim.gameObject, undoName);
 
             var offset = Quaternion.Inverse(rotation) * (position - baseTransform.localPosition);
-            Undo.SetTransformParent(t, animPos, false, undoName);
+            Undo.SetTransformParent(t, anim, false, undoName);
             Undo.RecordObject(t, undoName);
             t.localRotation = Quaternion.identity;
             t.localScale = scale;
@@ -532,7 +535,7 @@ namespace AnimationHelper
 
             t.localPosition = offset;
             PrefabUtility.RecordPrefabInstancePropertyModifications(t);
-            return animPos;
+            return anim;
         }
 
         private static Transform CreatePivotObject(string name, GameObject artwork, bool isRect)
@@ -548,26 +551,26 @@ namespace AnimationHelper
         }
 
         /// <summary>Moves Base and moves everything else back by the same amount, so only the pivot changes place.</summary>
-        private static void MovePivot(Transform baseTransform, Transform animPos, Vector3 point)
+        private static void MovePivot(Transform baseTransform, Transform anim, Vector3 point)
         {
             const string undoName = "Move pivot";
-            var worldDelta = point - animPos.position;
-            var insideAnimPos = animPos.InverseTransformVector(worldDelta);
+            var worldDelta = point - anim.position;
+            var insideAnim = anim.InverseTransformVector(worldDelta);
             var insideBase = baseTransform.InverseTransformVector(worldDelta);
             var parent = baseTransform.parent;
 
             MoveLocally(baseTransform, parent != null ? parent.InverseTransformVector(worldDelta) : worldDelta, undoName);
             foreach (Transform child in baseTransform)
             {
-                if (child != animPos)
+                if (child != anim)
                 {
                     MoveLocally(child, -insideBase, undoName);
                 }
             }
 
-            foreach (Transform child in animPos)
+            foreach (Transform child in anim)
             {
-                MoveLocally(child, -insideAnimPos, undoName);
+                MoveLocally(child, -insideAnim, undoName);
             }
         }
 
@@ -587,7 +590,7 @@ namespace AnimationHelper
                 var newObjectPath = AnimationUtility.CalculateTransformPath(t, entry.Root);
                 var oldObjectPath = newObjectPath.Substring(
                     0,
-                    newObjectPath.Length - $"{plan.BaseName}/{plan.AnimPosName}/{t.name}".Length) + t.name;
+                    newObjectPath.Length - $"{plan.BaseName}/{plan.AnimName}/{t.name}".Length) + t.name;
                 var newPath = newObjectPath + entry.MissingPath.Substring(oldObjectPath.Length);
                 foreach (var clip in entry.Clips)
                 {
