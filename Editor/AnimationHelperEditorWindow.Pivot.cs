@@ -50,7 +50,7 @@ namespace AnimationHelper
         private bool pivotPlanOutdated = true;
         private bool pivotFixClipPaths = true;
         private bool pickingPivot;
-        private EntityId pivotPickTarget;
+        private GameObject pivotPickTarget;
         private string pivotMessage;
         private string pivotMessageDetails;
         private MessageType pivotMessageType;
@@ -632,7 +632,7 @@ namespace AnimationHelper
         private void StartPickingPivot(GameObject go)
         {
             pickingPivot = true;
-            pivotPickTarget = go.GetEntityId();
+            pivotPickTarget = go;
             SceneView.RepaintAll();
             Repaint();
         }
@@ -640,7 +640,7 @@ namespace AnimationHelper
         private void StopPickingPivot()
         {
             pickingPivot = false;
-            pivotPickTarget = EntityId.None;
+            pivotPickTarget = null;
             SceneView.RepaintAll();
             Repaint();
         }
@@ -652,7 +652,7 @@ namespace AnimationHelper
                 return;
             }
 
-            var go = EditorUtility.EntityIdToObject(pivotPickTarget) as GameObject;
+            var go = pivotPickTarget;
             var e = Event.current;
             if (go == null || (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape))
             {

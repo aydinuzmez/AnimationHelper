@@ -72,7 +72,8 @@ namespace AnimationHelper
                 var assembly = typeof(AnimationWindow).Assembly;
                 var stateType = assembly.GetType("UnityEditorInternal.AnimationWindowState", true);
                 var curveType = assembly.GetType("UnityEditorInternal.AnimationWindowCurve", true);
-                var clipType = assembly.GetType("UnityEditor.AnimationWindowBuiltin.AnimationWindowClip", true);
+                // Unity 6.3 and later wrap the clip; before, the window curve takes the clip itself.
+                var clipType = assembly.GetType("UnityEditor.AnimationWindowBuiltin.AnimationWindowClip");
 
                 var clipboardField = stateType.GetField("s_KeyframeClipboard", AnyMember)
                     ?? throw new MissingFieldException(stateType.Name, "s_KeyframeClipboard");
@@ -84,7 +85,9 @@ namespace AnimationHelper
                     AnimationUtility.SetEditorCurve(source, binding, curve);
                 }
 
-                var windowClip = Activator.CreateInstance(clipType, AnyMember, null, new object[] { source }, null);
+                var windowClip = clipType != null
+                    ? Activator.CreateInstance(clipType, AnyMember, null, new object[] { source }, null)
+                    : source;
                 var keys = (IList)Activator.CreateInstance(clipboardField.FieldType);
                 foreach (var (binding, _) in curves)
                 {

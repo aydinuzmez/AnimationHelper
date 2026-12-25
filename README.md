@@ -21,4 +21,4 @@ Package Manager > + > Install package from git URL:
 
     https://github.com/aydinuzmez/AnimationHelper.git
 
-Developed with Unity 6.
+Made for Unity 6.0 and later, tested with Unity 6.3.

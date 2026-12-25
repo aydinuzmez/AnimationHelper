@@ -1,6 +1,6 @@
 {
   "name": "com.aydinuzmez.animationhelper",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "displayName": "Animation Helper",
   "description": "Editor window with ready-made motions, missing clip path fixing, pivots, sorting orders and PSD import for animators.",
   "unity": "6000.0",
