@@ -41,6 +41,15 @@ namespace AnimationHelper
 
         private const int MotionCount = 5;
         private static readonly string[] MotionNames = { "Jump", "Pop In", "Pop Out", "Tap", "Sway" };
+
+        /// <summary>The menu, top to bottom. A new motion needs a place here to be selectable.</summary>
+        private static readonly (string Name, MotionKind[] Motions)[] MotionGroups =
+        {
+            ("Appear", new[] { MotionKind.PopIn, MotionKind.PopOut }),
+            ("Action", new[] { MotionKind.Jump, MotionKind.Tap }),
+            ("Loop", new[] { MotionKind.Sway })
+        };
+
         private static readonly string[] Axes = { "x", "y", "z" };
 
         private static readonly string[] EulerProperties =
@@ -224,6 +233,89 @@ namespace AnimationHelper
                 2f);
         }
 
+        /// <summary>One row however many motions there are: a grouped menu, and arrows to step through it.</summary>
+        private void DrawMotionSelector()
+        {
+            const float arrowWidth = 24f;
+            const float gap = 2f;
+            var row = EditorGUILayout.GetControlRect();
+            var content = EditorGUI.PrefixLabel(row, new GUIContent("Motion"));
+            var next = new Rect(content.xMax - arrowWidth, content.y, arrowWidth, content.height);
+            var previous = new Rect(next.x - gap - arrowWidth, content.y, arrowWidth, content.height);
+            var menu = new Rect(content.x, content.y, previous.x - gap - content.x, content.height);
+
+            if (EditorGUI.DropdownButton(menu, new GUIContent(MotionName), FocusType.Keyboard))
+            {
+                BuildMotionMenu().DropDown(menu);
+            }
+
+            var step = 0;
+            if (GUI.Button(previous, new GUIContent(EditorGUIUtility.IconContent("tab_prev").image, "Previous motion")))
+            {
+                step = -1;
+            }
+
+            if (GUI.Button(next, new GUIContent(EditorGUIUtility.IconContent("tab_next").image, "Next motion")))
+            {
+                step = 1;
+            }
+
+            if (step != 0)
+            {
+                StepMotion(step);
+                // Another motion has other settings, so they are drawn from the next event on.
+                GUIUtility.ExitGUI();
+            }
+        }
+
+        private GenericMenu BuildMotionMenu()
+        {
+            var menu = new GenericMenu();
+            foreach (var group in MotionGroups)
+            {
+                if (menu.GetItemCount() > 0)
+                {
+                    menu.AddSeparator(string.Empty);
+                }
+
+                menu.AddDisabledItem(new GUIContent(group.Name));
+                foreach (var kind in group.Motions)
+                {
+                    menu.AddItem(new GUIContent(MotionNames[(int)kind]), kind == motion, () => SetMotion(kind));
+                }
+            }
+
+            return menu;
+        }
+
+        /// <summary>Goes through the motions in the order of the menu, and around at its ends.</summary>
+        private void StepMotion(int step)
+        {
+            var order = new List<MotionKind>();
+            foreach (var group in MotionGroups)
+            {
+                order.AddRange(group.Motions);
+            }
+
+            SetMotion(order[(order.IndexOf(motion) + step + order.Count) % order.Count]);
+        }
+
+        private void SetMotion(MotionKind kind)
+        {
+            if (kind == motion)
+            {
+                return;
+            }
+
+            Undo.RecordObject(this, "Change motion");
+            motion = kind;
+            // A focused number field would show its old value in a field of the new motion.
+            GUI.FocusControl(null);
+            EditorGUIUtility.editingTextField = false;
+            SaveMotionPrefs();
+            Repaint();
+        }
+
         private void DrawAnimationTab()
         {
             if (Event.current.type != EventType.Layout && Event.current.type != EventType.Repaint)
@@ -232,7 +324,7 @@ namespace AnimationHelper
                 Undo.RecordObject(this, $"Change {MotionName} settings");
             }
 
-            motion = (MotionKind)DrawChoices((int)motion, MotionNames, 5);
+            DrawMotionSelector();
 
             EditorGUILayout.Space(GroupSpacing);
 

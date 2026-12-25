@@ -54,14 +54,6 @@ namespace AnimationHelper
             ? new Color32(0xFF, 0x7B, 0x72, 0xFF)
             : new Color32(0xA3, 0x10, 0x10, 0xFF);
 
-        private static Color ChoiceColor => EditorGUIUtility.isProSkin
-            ? new Color32(0x2F, 0x2F, 0x2F, 0xFF)
-            : new Color32(0xDA, 0xDA, 0xDA, 0xFF);
-
-        private static Color SelectedChoiceColor => EditorGUIUtility.isProSkin
-            ? new Color32(0x67, 0x67, 0x67, 0xFF)
-            : new Color32(0xFA, 0xFA, 0xFA, 0xFF);
-
         private static GUIStyle s_CenteredTextStyle;
         private static GUIStyle s_QuietTextStyle;
         private static GUIStyle s_StatusTextStyle;
@@ -262,30 +254,6 @@ namespace AnimationHelper
             {
                 return GUILayout.Button(content, QuietButtonStyle, GUILayout.ExpandWidth(false), GUILayout.Height(EditorGUIUtility.singleLineHeight));
             }
-        }
-
-        /// <summary>A grid of buttons of which one is chosen.</summary>
-        private static int DrawChoices(int selected, string[] names, int perRow)
-        {
-            const float height = 24f;
-            const float gap = 2f;
-            var rows = Mathf.CeilToInt(names.Length / (float)perRow);
-            var area = GUILayoutUtility.GetRect(0f, (rows * (height + gap)) - gap, GUILayout.ExpandWidth(true));
-            var width = (area.width - (gap * (perRow - 1))) / perRow;
-            for (var i = 0; i < names.Length; i++)
-            {
-                var rect = new Rect(area.x + (i % perRow * (width + gap)), area.y + (i / perRow * (height + gap)), width, height);
-                var isSelected = i == selected;
-                if (GUI.Button(rect, GUIContent.none, GUIStyle.none))
-                {
-                    selected = i;
-                }
-
-                DrawRounded(rect, isSelected ? SelectedChoiceColor : ChoiceColor);
-                DrawText(rect, new GUIContent(names[i]), CenteredTextStyle, isSelected ? StrongTextColor : EditorStyles.label.normal.textColor);
-            }
-
-            return selected;
         }
 
         private static void DrawNote(string text, Color color)
