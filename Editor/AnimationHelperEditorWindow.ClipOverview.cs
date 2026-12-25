@@ -17,7 +17,6 @@ namespace AnimationHelper
 
         private sealed class ClipOverview
         {
-            public AnimationClip Clip;
             public string Name;
             public int BrokenPaths;
         }
@@ -26,6 +25,7 @@ namespace AnimationHelper
         {
             public string Name;
             public string Component;
+            public GameObject Object;
             public readonly List<ClipOverview> Clips = new List<ClipOverview>();
         }
 
@@ -94,6 +94,7 @@ namespace AnimationHelper
             {
                 var header = GUILayoutUtility.GetRect(0f, OverviewRowHeight, GUILayout.ExpandWidth(true));
                 SplitOverviewRow(header, out var nameRect, out var componentRect);
+                DrawShowObjectButton(nameRect, root.Name, root.Object);
                 DrawText(nameRect, new GUIContent(root.Name), QuietPathStyle, StrongTextColor);
                 DrawText(componentRect, new GUIContent(root.Component), QuietButtonStyle, QuietTextColor);
                 EditorGUI.DrawRect(new Rect(header.x, header.yMax, header.width, 1f), LineColor);
@@ -101,7 +102,7 @@ namespace AnimationHelper
 
                 foreach (var clip in root.Clips)
                 {
-                    DrawClipOverviewRow(clip);
+                    DrawClipOverviewRow(clip, root.Object);
                 }
 
                 if (root.Clips.Count == 0)
@@ -117,17 +118,12 @@ namespace AnimationHelper
             }
         }
 
-        private static void DrawClipOverviewRow(ClipOverview row)
+        private static void DrawClipOverviewRow(ClipOverview row, GameObject animatedObject)
         {
             var rect = GUILayoutUtility.GetRect(0f, OverviewRowHeight, GUILayout.ExpandWidth(true));
             SplitOverviewRow(rect, out var nameRect, out var stateRect);
 
-            EditorGUIUtility.AddCursorRect(nameRect, MouseCursor.Link);
-            if (GUI.Button(nameRect, new GUIContent(string.Empty, $"{row.Name}\nClick to show it in the Project window."), GUIStyle.none))
-            {
-                // Selecting the clip would deselect the object and empty this list.
-                EditorGUIUtility.PingObject(row.Clip);
-            }
+            DrawShowObjectButton(nameRect, row.Name, animatedObject);
 
             var broken = row.BrokenPaths > 0;
             DrawText(nameRect, new GUIContent(row.Name), QuietPathStyle, broken ? EditorStyles.label.normal.textColor : QuietTextColor);
@@ -136,6 +132,16 @@ namespace AnimationHelper
                 new GUIContent(broken ? $"{row.BrokenPaths} broken" : "OK"),
                 QuietButtonStyle,
                 broken ? WarningTextColor : QuietTextColor);
+        }
+
+        private static void DrawShowObjectButton(Rect rect, string name, GameObject animatedObject)
+        {
+            EditorGUIUtility.AddCursorRect(rect, MouseCursor.Link);
+            if (GUI.Button(rect, new GUIContent(string.Empty, $"{name}\nClick to show the animated object."), GUIStyle.none))
+            {
+                // Only points at it: selecting a part would shorten this list to that part.
+                EditorGUIUtility.PingObject(animatedObject);
+            }
         }
 
         private static void SplitOverviewRow(Rect row, out Rect left, out Rect right)
@@ -185,6 +191,7 @@ namespace AnimationHelper
                 var overview = new RootOverview
                 {
                     Name = root.name,
+                    Object = root.gameObject,
                     Component = root.GetComponent<Animator>() != null ? nameof(Animator) : nameof(Animation)
                 };
                 clipOverview.Add(overview);
@@ -220,7 +227,7 @@ namespace AnimationHelper
                         brokenClips.Add(clip);
                     }
 
-                    overview.Clips.Add(new ClipOverview { Clip = clip, Name = clip.name, BrokenPaths = broken });
+                    overview.Clips.Add(new ClipOverview { Name = clip.name, BrokenPaths = broken });
                 }
 
                 overviewBrokenPaths += missingInRoot.Count;
