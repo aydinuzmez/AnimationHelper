@@ -354,7 +354,7 @@ namespace AnimationHelper
 
             if (brokenClipPaths.Count > 0)
             {
-                FindOtherClipUsers(roots);
+                FindOtherClipUsers(brokenClipPaths, roots[0].gameObject);
             }
 
             foreach (var issue in brokenClipPaths)
@@ -526,10 +526,10 @@ namespace AnimationHelper
         /// Clips can be shared. Lists the other prefabs and scenes using them, and the prefabs where the old path
         /// still resolves. Scenes are only named, since checking them would mean opening them.
         /// </summary>
-        private void FindOtherClipUsers(List<Transform> roots)
+        private static void FindOtherClipUsers(List<BrokenClipPath> issues, GameObject owner)
         {
             var clipPaths = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var issue in brokenClipPaths)
+            foreach (var issue in issues)
             {
                 foreach (var clip in issue.Clips)
                 {
@@ -565,7 +565,7 @@ namespace AnimationHelper
                 }
             }
 
-            var ownAssets = GetOwnAssetPaths(roots[0].gameObject);
+            var ownAssets = GetOwnAssetPaths(owner);
             var guids = AssetDatabase.FindAssets("t:Prefab t:Scene", new[] { "Assets" });
             try
             {
@@ -597,7 +597,7 @@ namespace AnimationHelper
 
                     if (usedClips.Count > 0)
                     {
-                        RecordOtherUser(userPath, usedClips);
+                        RecordOtherUser(issues, userPath, usedClips);
                     }
                 }
             }
@@ -607,11 +607,11 @@ namespace AnimationHelper
             }
         }
 
-        private void RecordOtherUser(string userPath, HashSet<string> usedClips)
+        private static void RecordOtherUser(List<BrokenClipPath> issues, string userPath, HashSet<string> usedClips)
         {
             var userName = Path.GetFileName(userPath);
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(userPath);
-            foreach (var issue in brokenClipPaths)
+            foreach (var issue in issues)
             {
                 if (!issue.Clips.Exists(c => usedClips.Contains(AssetDatabase.GetAssetPath(c))))
                 {

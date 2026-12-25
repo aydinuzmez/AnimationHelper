@@ -39,6 +39,7 @@ namespace AnimationHelper
         private void RefreshClipOverview()
         {
             clipOverviewOutdated = true;
+            pivotPlanOutdated = true;
             Repaint();
         }
 
@@ -50,6 +51,7 @@ namespace AnimationHelper
                 ClearBrokenPaths();
             }
 
+            pivotMessage = null;
             RefreshClipOverview();
         }
 

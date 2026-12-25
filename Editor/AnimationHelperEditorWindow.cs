@@ -37,7 +37,7 @@ namespace AnimationHelper
             "Sorting layer and order of the selection",
             "Build objects from the layers of a PSD file",
             "Find and fix clip paths that lost their object",
-            "Create AnimPos and Base pivots at a point in the Scene view"
+            "Give an object a pivot that starts at zero, or move that pivot"
         };
 
         /// <summary>Default PPU of earlier versions, which stored it without the user choosing it.</summary>
@@ -63,10 +63,6 @@ namespace AnimationHelper
         private MessageType motionMessageType = MessageType.None;
         private MotionCopyState copiedMotionState;
 
-        /// <summary>Scene pick mode: create (selectionName)AnimPos at click, then (selectionName)Base wrapper.</summary>
-        private static bool s_HierarchyAwaitingScenePickReparent;
-        private static EntityId s_HierarchyScenePickReparentTargetEntityId;
-
         private string externalPsdFullPath = string.Empty;
         private UnityEngine.Object psdExportFolderAsset;
         private bool psdExportUseSubfolder = true;
@@ -88,8 +84,7 @@ namespace AnimationHelper
         {
             LoadSettings();
 
-            SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
-            SceneView.duringSceneGui += HierarchyScenePickReparentGui;
+            SceneView.duringSceneGui += OnPivotSceneGui;
             Undo.undoRedoPerformed += OnMotionUndoRedo;
             Undo.undoRedoPerformed += OnPathsUndoRedo;
             AnimationUtility.onCurveWasModified += OnClipCurveModified;
@@ -159,8 +154,7 @@ namespace AnimationHelper
             AnimationUtility.onCurveWasModified -= OnClipCurveModified;
             StopPreview();
             EditorApplication.update -= FollowSelectionWithCopiedMotion;
-            SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
-            CancelScenePickReparentCore();
+            SceneView.duringSceneGui -= OnPivotSceneGui;
         }
 
         private void OnSelectionChange()
@@ -170,6 +164,11 @@ namespace AnimationHelper
             {
                 hierarchySortingLayerName = sLayer;
                 hierarchySortingOrder = sOrder;
+            }
+
+            if (pickingPivot)
+            {
+                StopPickingPivot();
             }
 
             ForgetBrokenPathsOfOtherObjects(go);
@@ -300,6 +299,7 @@ namespace AnimationHelper
         {
             // Its Stop button and status are on the Animation tab only.
             StopPreview();
+            StopPickingPivot();
             EditorPrefs.SetInt(PrefsHelperTab, tab);
             windowScrollPos = Vector2.zero;
             GUI.FocusControl(null);
