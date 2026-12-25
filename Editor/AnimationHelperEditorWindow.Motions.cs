@@ -67,6 +67,7 @@ namespace AnimationHelper
         };
 
         private const string PositionProperty = "m_LocalPosition";
+        private const string UiPositionProperty = "m_AnchoredPosition";
         private const string ScaleProperty = "m_LocalScale";
 
         private const string PrefsMotion = "AnimationHelper.Prefs.Motion";
@@ -122,9 +123,6 @@ namespace AnimationHelper
         private bool IsContinuous =>
             motion == MotionKind.Sway || motion == MotionKind.Breathe || motion == MotionKind.Float || motion == MotionKind.Spin;
 
-        private bool DrivesPosition =>
-            motion == MotionKind.Jump || motion == MotionKind.Drop || motion == MotionKind.Shake || motion == MotionKind.Float;
-
         private bool DrivesScale =>
             motion != MotionKind.Sway && motion != MotionKind.Shake && motion != MotionKind.Float && motion != MotionKind.Spin;
 
@@ -178,6 +176,7 @@ namespace AnimationHelper
             RefreshPreview();
             EditorPrefs.SetInt(PrefsMotion, (int)motion);
             EditorPrefs.SetFloat(PrefsHeight, jumpHeight);
+            EditorPrefs.SetFloat(PrefsUiJumpHeight, uiJumpHeight);
             EditorPrefs.SetFloat(PrefsDuration, duration);
             EditorPrefs.SetFloat(PrefsSquash, squashAmount);
             EditorPrefs.SetFloat(PrefsStretch, stretchAmount);
@@ -569,7 +568,7 @@ namespace AnimationHelper
                     return;
                 }
 
-                if (motion == MotionKind.Drop && state.IsRaisedFrom(copiedMotionState, dropHeight))
+                if (motion == MotionKind.Drop && state.IsRaisedFrom(copiedMotionState, DropHeightOf))
                 {
                     // Up in the air by the Drop just pasted. New keys would start from there and drop it from twice the height.
                     return;
@@ -615,12 +614,24 @@ namespace AnimationHelper
                 return other != null && settings == other.settings && targets.SequenceEqual(other.targets);
             }
 
-            public bool IsRaisedFrom(MotionCopyState other, float height)
+            public bool IsRaisedFrom(MotionCopyState other, System.Func<Transform, float> heightOf)
             {
-                return HasSameTargetsAndSettings(other)
-                    && ReferenceEquals(clip, other.clip)
-                    && poses.Zip(other.poses, (now, before) => now.Local.Position - before.Local.Position)
-                        .All(offset => (offset - (Vector3.up * height)).magnitude < 0.001f * height);
+                if (!HasSameTargetsAndSettings(other) || !ReferenceEquals(clip, other.clip))
+                {
+                    return false;
+                }
+
+                for (var i = 0; i < targets.Count; i++)
+                {
+                    var height = heightOf(targets[i]);
+                    var offset = poses[i].Local.Position - other.poses[i].Local.Position;
+                    if ((offset - (Vector3.up * height)).magnitude > 0.001f * height)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
             }
 
             public bool Equals(MotionCopyState other)
@@ -646,15 +657,6 @@ namespace AnimationHelper
 
             foreach (var target in targets)
             {
-                if (DrivesPosition && target is RectTransform)
-                {
-                    SetMotionMessage(
-                        MessageType.Warning,
-                        $"{MotionName} does not work on UI objects",
-                        $"{MotionName} does not support UI objects (Rect Transform) such as \"{target.name}\": it moves Transform position.");
-                    return false;
-                }
-
                 if (DrivesScale && HasNoSize(target))
                 {
                     SetMotionMessage(
@@ -671,15 +673,23 @@ namespace AnimationHelper
             var frameRate = GetMotionFrameRate();
 
             var curves = new List<(EditorCurveBinding Binding, AnimationCurve Curve)>();
-            void Add(string path, string property, AnimationCurve[] axisCurves)
+            void Add(Transform target, string path, string property, AnimationCurve[] axisCurves)
             {
-                for (var i = 0; axisCurves != null && i < axisCurves.Length; i++)
+                if (axisCurves == null)
+                {
+                    return;
+                }
+
+                var type = GetBindingType(openClip, target, path, property);
+                // The anchored position has no Z.
+                var axisCount = property == UiPositionProperty ? 2 : 3;
+                for (var i = 0; i < axisCount; i++)
                 {
                     // An axis that does not move is still needed in a clip without it, or Unity plays it as 0.
                     // A clip that already animates it must not get flat keys in the middle of that motion.
-                    if (!IsFlat(axisCurves[i]) || FindCurve(openClip, path, property, Axes[i]) == null)
+                    if (!IsFlat(axisCurves[i]) || FindCurve(openClip, type, path, property, Axes[i]) == null)
                     {
-                        curves.Add((EditorCurveBinding.FloatCurve(path, typeof(Transform), $"{property}.{Axes[i]}"), axisCurves[i]));
+                        curves.Add((EditorCurveBinding.FloatCurve(path, type, $"{property}.{Axes[i]}"), axisCurves[i]));
                     }
                 }
             }
@@ -690,9 +700,9 @@ namespace AnimationHelper
             {
                 var path = AnimationUtility.CalculateTransformPath(targets[i], root);
                 var motionCurves = BuildMotion(targets[i], i, frameRate);
-                Add(path, PositionProperty, motionCurves.Position);
-                Add(path, rotationProperty, motionCurves.Rotation);
-                Add(path, ScaleProperty, motionCurves.Scale);
+                Add(targets[i], path, targets[i] is RectTransform ? UiPositionProperty : PositionProperty, motionCurves.Position);
+                Add(targets[i], path, rotationProperty, motionCurves.Rotation);
+                Add(targets[i], path, ScaleProperty, motionCurves.Scale);
                 length = Mathf.Max(length, motionCurves.Duration);
             }
 
@@ -789,7 +799,7 @@ namespace AnimationHelper
             foreach (var (binding, _) in curves)
             {
                 var dot = binding.propertyName.LastIndexOf('.');
-                var existing = FindCurve(clip, binding.path, binding.propertyName[..dot], binding.propertyName[(dot + 1)..]);
+                var existing = FindCurve(clip, binding.type, binding.path, binding.propertyName[..dot], binding.propertyName[(dot + 1)..]);
                 if (existing == null)
                 {
                     continue;
@@ -819,14 +829,14 @@ namespace AnimationHelper
                 case MotionKind.Breathe:
                     return BuildBreathe(target.localScale, delay, frameRate);
                 case MotionKind.Float:
-                    return BuildFloat(target.localPosition, delay, frameRate);
+                    return BuildFloat(target, delay, frameRate);
                 case MotionKind.Spin:
                     return BuildSpin(target, delay, frameRate);
                 case MotionKind.Drop:
                     once = BuildDrop(target, frameRate);
                     break;
                 case MotionKind.Shake:
-                    once = BuildShake(target.localPosition, frameRate);
+                    once = BuildShake(target, frameRate);
                     break;
                 case MotionKind.PopIn:
                     once = BuildPopIn(target.localScale, frameRate);
@@ -1081,7 +1091,8 @@ namespace AnimationHelper
             }
 
             var path = AnimationUtility.CalculateTransformPath(target, root);
-            var existing = FindCurve(window.animationClip, path, EulerProperties[0], "z");
+            var type = GetBindingType(window.animationClip, target, path, EulerProperties[0]);
+            var existing = FindCurve(window.animationClip, type, path, EulerProperties[0], "z");
             if (existing != null)
             {
                 rest.z += 360f * Mathf.Round((existing.Evaluate(window.time) - rest.z) / 360f);
@@ -1090,8 +1101,77 @@ namespace AnimationHelper
             return rest;
         }
 
+        /// <summary>
+        /// Unity records a UI object's keys as RectTransform. Keys stored as Transform, as this tool did before, are
+        /// continued as such, or the clip would hold the same property twice.
+        /// </summary>
+        private static System.Type GetBindingType(AnimationClip clip, Transform target, string path, string property)
+        {
+            bool HasCurves(System.Type type)
+            {
+                return System.Array.Exists(Axes, axis => FindCurve(clip, type, path, property, axis) != null);
+            }
+
+            return target is RectTransform && (HasCurves(typeof(RectTransform)) || !HasCurves(typeof(Transform)))
+                ? typeof(RectTransform)
+                : typeof(Transform);
+        }
+
+        /// <summary>Where the object is, as the clip stores it: a UI object's place depends on its anchors.</summary>
+        private static Vector3 GetPosition(Transform target)
+        {
+            return target is RectTransform rect ? rect.anchoredPosition3D : target.localPosition;
+        }
+
+        private static void SetPosition(Transform target, Vector3 position)
+        {
+            if (target is RectTransform rect)
+            {
+                rect.anchoredPosition3D = position;
+            }
+            else
+            {
+                target.localPosition = position;
+            }
+        }
+
+        /// <summary>One unit is about a pixel there, so distances have their own values. A 3D text has a RectTransform but no Canvas.</summary>
+        private static bool IsOnCanvas(Transform target)
+        {
+            return target is RectTransform && target.GetComponentInParent<Canvas>(true) != null;
+        }
+
+        /// <summary>Shows the distance that counts for the selected object.</summary>
+        private static void DrawDistance(
+            string label,
+            string tooltip,
+            ref float distance,
+            float min,
+            float max,
+            ref float uiDistance,
+            float uiMin,
+            float uiMax)
+        {
+            if (Selection.activeTransform != null && IsOnCanvas(Selection.activeTransform))
+            {
+                uiDistance = EditorGUILayout.Slider(
+                    new GUIContent($"{label} (px)", $"{tooltip} In units of the Canvas. Objects outside a Canvas have their own value."),
+                    uiDistance,
+                    uiMin,
+                    uiMax);
+            }
+            else
+            {
+                distance = EditorGUILayout.Slider(
+                    new GUIContent(label, $"{tooltip} In local units. UI objects have their own value."),
+                    distance,
+                    min,
+                    max);
+            }
+        }
+
         /// <summary>Rotation can be stored under several names; any of them counts as the same property.</summary>
-        private static AnimationCurve FindCurve(AnimationClip clip, string path, string property, string axis)
+        private static AnimationCurve FindCurve(AnimationClip clip, System.Type type, string path, string property, string axis)
         {
             if (clip == null)
             {
@@ -1103,7 +1183,7 @@ namespace AnimationHelper
             {
                 var curve = AnimationUtility.GetEditorCurve(
                     clip,
-                    EditorCurveBinding.FloatCurve(path, typeof(Transform), $"{name}.{axis}"));
+                    EditorCurveBinding.FloatCurve(path, type, $"{name}.{axis}"));
                 if (curve != null)
                 {
                     return curve;

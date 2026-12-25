@@ -9,7 +9,7 @@ namespace AnimationHelper
     {
         private void DrawJumpSettings()
         {
-            jumpHeight = EditorGUILayout.Slider(new GUIContent("Height", "In local units, up along the object's Y."), jumpHeight, 0.05f, 2f);
+            DrawDistance("Height", "How high it jumps, up along the parent's Y.", ref jumpHeight, 0.05f, 2f, ref uiJumpHeight, 5f, 1000f);
             duration = EditorGUILayout.Slider("Duration (s)", duration, 0.1f, 2f);
             bounceCount = EditorGUILayout.IntSlider(
                 new GUIContent("Bounces", "Small bounces after landing. 0 = none."),
@@ -40,7 +40,7 @@ namespace AnimationHelper
             BuildBounceSquashStretchCurves(
                 target,
                 duration,
-                jumpHeight,
+                IsOnCanvas(target) ? uiJumpHeight : jumpHeight,
                 bounceCount,
                 bounceStrength,
                 frameRate,
@@ -62,6 +62,7 @@ namespace AnimationHelper
         private void ResetJumpToDefaults()
         {
             jumpHeight = DefaultJumpHeight;
+            uiJumpHeight = DefaultUiJumpHeight;
             duration = DefaultDuration;
             squashAmount = DefaultSquash;
             stretchAmount = DefaultStretch;
@@ -104,9 +105,10 @@ namespace AnimationHelper
             var dur = Mathf.Max(0.05f, duration);
             var h = Mathf.Max(0.01f, jumpHeight);
 
-            var bx = motionRoot.localPosition.x;
-            var by = motionRoot.localPosition.y;
-            var bz = motionRoot.localPosition.z;
+            var rest = GetPosition(motionRoot);
+            var bx = rest.x;
+            var by = rest.y;
+            var bz = rest.z;
             var bs = motionRoot.localScale;
 
             // Keys sit on whole frames, as the Animation window expects.

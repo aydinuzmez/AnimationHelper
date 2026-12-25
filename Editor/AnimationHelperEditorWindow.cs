@@ -11,6 +11,7 @@ namespace AnimationHelper
     {
         private const string WindowTitle = "Animation Helper";
         private const string PrefsHeight = "AnimationHelper.Prefs.Height";
+        private const string PrefsUiJumpHeight = "AnimationHelper.Prefs.UiJumpHeight";
         private const string PrefsDuration = "AnimationHelper.Prefs.Duration";
         private const string PrefsSquash = "AnimationHelper.Prefs.Squash";
         private const string PrefsStretch = "AnimationHelper.Prefs.Stretch";
@@ -44,6 +45,7 @@ namespace AnimationHelper
         private const float LegacyDefaultPsdPixelsPerUnit = 100f;
 
         private const float DefaultJumpHeight = 1f;
+        private const float DefaultUiJumpHeight = 150f;
         private const float DefaultDuration = 0.7f;
         private const float DefaultSquash = 0.3f;
         private const float DefaultStretch = 0.2f;
@@ -53,6 +55,7 @@ namespace AnimationHelper
 
         // Serialized so that Undo covers them; EditorPrefs still holds the last used values.
         [SerializeField] private float jumpHeight = DefaultJumpHeight;
+        [SerializeField] private float uiJumpHeight = DefaultUiJumpHeight;
         [SerializeField] private float duration = DefaultDuration;
         [SerializeField] private float squashAmount = DefaultSquash;
         [SerializeField] private float stretchAmount = DefaultStretch;
@@ -93,6 +96,7 @@ namespace AnimationHelper
         private void LoadSettings()
         {
             jumpHeight = EditorPrefs.GetFloat(PrefsHeight, DefaultJumpHeight);
+            uiJumpHeight = EditorPrefs.GetFloat(PrefsUiJumpHeight, DefaultUiJumpHeight);
             duration = EditorPrefs.GetFloat(PrefsDuration, DefaultDuration);
             squashAmount = EditorPrefs.GetFloat(PrefsSquash, DefaultSquash);
             stretchAmount = EditorPrefs.GetFloat(PrefsStretch, DefaultStretch);

@@ -35,7 +35,7 @@ namespace AnimationHelper
 
             public static Pose3 Of(Transform t)
             {
-                return new Pose3 { Position = t.localPosition, Rotation = t.localRotation, Scale = t.localScale };
+                return new Pose3 { Position = GetPosition(t), Rotation = t.localRotation, Scale = t.localScale };
             }
         }
 
@@ -56,7 +56,7 @@ namespace AnimationHelper
 
             public bool WasMovedByOthers =>
                 Transform == null
-                || !Transform.localPosition.Equals(appliedPose.Position)
+                || !GetPosition(Transform).Equals(appliedPose.Position)
                 || !Transform.localRotation.Equals(appliedPose.Rotation)
                 || !Transform.localScale.Equals(appliedPose.Scale);
 
@@ -69,7 +69,7 @@ namespace AnimationHelper
 
             public void PutBack()
             {
-                Transform.localPosition = StartPose.Position;
+                SetPosition(Transform, StartPose.Position);
                 Transform.localRotation = StartPose.Rotation;
                 Transform.localScale = StartPose.Scale;
                 appliedPose = Pose3.Of(Transform);
@@ -83,9 +83,9 @@ namespace AnimationHelper
                     return;
                 }
 
-                if (Transform.localPosition.Equals(appliedPose.Position))
+                if (GetPosition(Transform).Equals(appliedPose.Position))
                 {
-                    Transform.localPosition = StartPose.Position;
+                    SetPosition(Transform, StartPose.Position);
                 }
 
                 if (Transform.localRotation.Equals(appliedPose.Rotation))
@@ -104,7 +104,7 @@ namespace AnimationHelper
                 var time = Mathf.Min(elapsed, Curves.Duration);
                 if (Curves.Position != null)
                 {
-                    Transform.localPosition = Evaluate(Curves.Position, time);
+                    SetPosition(Transform, Evaluate(Curves.Position, time));
                 }
 
                 if (Curves.Rotation != null)

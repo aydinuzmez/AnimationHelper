@@ -9,30 +9,36 @@ namespace AnimationHelper
     public sealed partial class AnimationHelperEditorWindow
     {
         private const string PrefsDropHeight = "AnimationHelper.Prefs.DropHeight";
+        private const string PrefsUiDropHeight = "AnimationHelper.Prefs.UiDropHeight";
         private const string PrefsDropDuration = "AnimationHelper.Prefs.DropDuration";
         private const string PrefsDropBounces = "AnimationHelper.Prefs.DropBounces";
         private const string PrefsDropSquash = "AnimationHelper.Prefs.DropSquash";
         private const string PrefsShakeDuration = "AnimationHelper.Prefs.ShakeDuration";
         private const string PrefsShakeDistance = "AnimationHelper.Prefs.ShakeDistance";
+        private const string PrefsUiShakeDistance = "AnimationHelper.Prefs.UiShakeDistance";
         private const string PrefsShakeCount = "AnimationHelper.Prefs.ShakeCount";
         private const string PrefsBreatheDuration = "AnimationHelper.Prefs.BreatheDuration";
         private const string PrefsBreatheAmount = "AnimationHelper.Prefs.BreatheAmount";
         private const string PrefsFloatDuration = "AnimationHelper.Prefs.FloatDuration";
         private const string PrefsFloatDistance = "AnimationHelper.Prefs.FloatDistance";
+        private const string PrefsUiFloatDistance = "AnimationHelper.Prefs.UiFloatDistance";
         private const string PrefsSpinDuration = "AnimationHelper.Prefs.SpinDuration";
         private const string PrefsSpinClockwise = "AnimationHelper.Prefs.SpinClockwise";
 
         private const float DefaultDropHeight = 3f;
+        private const float DefaultUiDropHeight = 600f;
         private const float DefaultDropDuration = 0.7f;
         private const int DefaultDropBounces = 2;
         private const float DefaultDropSquash = 0.2f;
         private const float DefaultShakeDuration = 0.4f;
         private const float DefaultShakeDistance = 0.1f;
+        private const float DefaultUiShakeDistance = 15f;
         private const int DefaultShakeCount = 4;
         private const float DefaultBreatheDuration = 2.5f;
         private const float DefaultBreatheAmount = 0.04f;
         private const float DefaultFloatDuration = 2.5f;
         private const float DefaultFloatDistance = 0.1f;
+        private const float DefaultUiFloatDistance = 15f;
         private const float DefaultSpinDuration = 2f;
         private const bool DefaultSpinClockwise = true;
 
@@ -40,32 +46,38 @@ namespace AnimationHelper
         private const float DropRestitution = 0.16f;
 
         [SerializeField] private float dropHeight;
+        [SerializeField] private float uiDropHeight;
         [SerializeField] private float dropDuration;
         [SerializeField] private int dropBounces;
         [SerializeField] private float dropSquash;
         [SerializeField] private float shakeDuration;
         [SerializeField] private float shakeDistance;
+        [SerializeField] private float uiShakeDistance;
         [SerializeField] private int shakeCount;
         [SerializeField] private float breatheDuration;
         [SerializeField] private float breatheAmount;
         [SerializeField] private float floatDuration;
         [SerializeField] private float floatDistance;
+        [SerializeField] private float uiFloatDistance;
         [SerializeField] private float spinDuration;
         [SerializeField] private bool spinClockwise;
 
         private void LoadExtraMotionPrefs()
         {
             dropHeight = EditorPrefs.GetFloat(PrefsDropHeight, DefaultDropHeight);
+            uiDropHeight = EditorPrefs.GetFloat(PrefsUiDropHeight, DefaultUiDropHeight);
             dropDuration = EditorPrefs.GetFloat(PrefsDropDuration, DefaultDropDuration);
             dropBounces = EditorPrefs.GetInt(PrefsDropBounces, DefaultDropBounces);
             dropSquash = EditorPrefs.GetFloat(PrefsDropSquash, DefaultDropSquash);
             shakeDuration = EditorPrefs.GetFloat(PrefsShakeDuration, DefaultShakeDuration);
             shakeDistance = EditorPrefs.GetFloat(PrefsShakeDistance, DefaultShakeDistance);
+            uiShakeDistance = EditorPrefs.GetFloat(PrefsUiShakeDistance, DefaultUiShakeDistance);
             shakeCount = EditorPrefs.GetInt(PrefsShakeCount, DefaultShakeCount);
             breatheDuration = EditorPrefs.GetFloat(PrefsBreatheDuration, DefaultBreatheDuration);
             breatheAmount = EditorPrefs.GetFloat(PrefsBreatheAmount, DefaultBreatheAmount);
             floatDuration = EditorPrefs.GetFloat(PrefsFloatDuration, DefaultFloatDuration);
             floatDistance = EditorPrefs.GetFloat(PrefsFloatDistance, DefaultFloatDistance);
+            uiFloatDistance = EditorPrefs.GetFloat(PrefsUiFloatDistance, DefaultUiFloatDistance);
             spinDuration = EditorPrefs.GetFloat(PrefsSpinDuration, DefaultSpinDuration);
             spinClockwise = EditorPrefs.GetBool(PrefsSpinClockwise, DefaultSpinClockwise);
         }
@@ -73,16 +85,19 @@ namespace AnimationHelper
         private void SaveExtraMotionPrefs()
         {
             EditorPrefs.SetFloat(PrefsDropHeight, dropHeight);
+            EditorPrefs.SetFloat(PrefsUiDropHeight, uiDropHeight);
             EditorPrefs.SetFloat(PrefsDropDuration, dropDuration);
             EditorPrefs.SetInt(PrefsDropBounces, dropBounces);
             EditorPrefs.SetFloat(PrefsDropSquash, dropSquash);
             EditorPrefs.SetFloat(PrefsShakeDuration, shakeDuration);
             EditorPrefs.SetFloat(PrefsShakeDistance, shakeDistance);
+            EditorPrefs.SetFloat(PrefsUiShakeDistance, uiShakeDistance);
             EditorPrefs.SetInt(PrefsShakeCount, shakeCount);
             EditorPrefs.SetFloat(PrefsBreatheDuration, breatheDuration);
             EditorPrefs.SetFloat(PrefsBreatheAmount, breatheAmount);
             EditorPrefs.SetFloat(PrefsFloatDuration, floatDuration);
             EditorPrefs.SetFloat(PrefsFloatDistance, floatDistance);
+            EditorPrefs.SetFloat(PrefsUiFloatDistance, uiFloatDistance);
             EditorPrefs.SetFloat(PrefsSpinDuration, spinDuration);
             EditorPrefs.SetBool(PrefsSpinClockwise, spinClockwise);
         }
@@ -93,6 +108,7 @@ namespace AnimationHelper
             {
                 case MotionKind.Drop:
                     dropHeight = DefaultDropHeight;
+                    uiDropHeight = DefaultUiDropHeight;
                     dropDuration = DefaultDropDuration;
                     dropBounces = DefaultDropBounces;
                     dropSquash = DefaultDropSquash;
@@ -100,6 +116,7 @@ namespace AnimationHelper
                 case MotionKind.Shake:
                     shakeDuration = DefaultShakeDuration;
                     shakeDistance = DefaultShakeDistance;
+                    uiShakeDistance = DefaultUiShakeDistance;
                     shakeCount = DefaultShakeCount;
                     break;
                 case MotionKind.Breathe:
@@ -109,6 +126,7 @@ namespace AnimationHelper
                 case MotionKind.Float:
                     floatDuration = DefaultFloatDuration;
                     floatDistance = DefaultFloatDistance;
+                    uiFloatDistance = DefaultUiFloatDistance;
                     break;
                 case MotionKind.Spin:
                     spinDuration = DefaultSpinDuration;
@@ -122,11 +140,7 @@ namespace AnimationHelper
             switch (motion)
             {
                 case MotionKind.Drop:
-                    dropHeight = EditorGUILayout.Slider(
-                        new GUIContent("Height", "How far above its place it starts, in local units."),
-                        dropHeight,
-                        0.1f,
-                        20f);
+                    DrawDistance("Height", "How far above its place it starts.", ref dropHeight, 0.1f, 20f, ref uiDropHeight, 10f, 3000f);
                     dropDuration = EditorGUILayout.Slider(
                         new GUIContent("Duration (s)", "The fall and the bounces together."),
                         dropDuration,
@@ -145,11 +159,7 @@ namespace AnimationHelper
                     break;
                 case MotionKind.Shake:
                     shakeDuration = EditorGUILayout.Slider("Duration (s)", shakeDuration, 0.1f, 1.5f);
-                    shakeDistance = EditorGUILayout.Slider(
-                        new GUIContent("Distance", "How far to each side at the start, in local units. It fades out."),
-                        shakeDistance,
-                        0.01f,
-                        1f);
+                    DrawDistance("Distance", "How far to each side at the start; it fades out.", ref shakeDistance, 0.01f, 1f, ref uiShakeDistance, 1f, 200f);
                     shakeCount = EditorGUILayout.IntSlider(
                         new GUIContent("Shakes", "How many times it goes right and left."),
                         shakeCount,
@@ -174,11 +184,7 @@ namespace AnimationHelper
                         floatDuration,
                         0.4f,
                         8f);
-                    floatDistance = EditorGUILayout.Slider(
-                        new GUIContent("Distance", "How far up and down from its place, in local units."),
-                        floatDistance,
-                        0.01f,
-                        2f);
+                    DrawDistance("Distance", "How far up and down from its place.", ref floatDistance, 0.01f, 2f, ref uiFloatDistance, 1f, 300f);
                     break;
                 case MotionKind.Spin:
                     spinDuration = EditorGUILayout.Slider(
@@ -189,6 +195,11 @@ namespace AnimationHelper
                     spinClockwise = EditorGUILayout.Toggle("Clockwise", spinClockwise);
                     break;
             }
+        }
+
+        private float DropHeightOf(Transform target)
+        {
+            return IsOnCanvas(target) ? uiDropHeight : dropHeight;
         }
 
         /// <summary>A fall under gravity: every arc is a parabola, and lower bounces are shorter too.</summary>
@@ -204,10 +215,11 @@ namespace AnimationHelper
             // Without bounces the end is kept free for the squash.
             var land = Mathf.RoundToInt(last * (dropBounces == 0 ? 0.75f : 1f / total));
             var fall = land / frameRate;
-            var speed = 2f * dropHeight / fall;
+            var dropFrom = DropHeightOf(target);
+            var speed = 2f * dropFrom / fall;
             var height = new List<MotionKey>
             {
-                new MotionKey { Frame = 0, Value = dropHeight },
+                new MotionKey { Frame = 0, Value = dropFrom },
                 new MotionKey { Frame = land, SlopeIn = -speed }
             };
 
@@ -224,7 +236,7 @@ namespace AnimationHelper
                 }
 
                 var peak = (start + stop) / 2;
-                var top = dropHeight * Mathf.Pow(DropRestitution, i);
+                var top = dropFrom * Mathf.Pow(DropRestitution, i);
                 var takeoff = height[^1];
                 takeoff.SlopeOut = 2f * top * frameRate / (peak - start);
                 height[^1] = takeoff;
@@ -237,7 +249,7 @@ namespace AnimationHelper
                 height.Add(new MotionKey { Frame = last });
             }
 
-            var rest = target.localPosition;
+            var rest = GetPosition(target);
             for (var i = 0; i < height.Count; i++)
             {
                 var key = height[i];
@@ -290,8 +302,10 @@ namespace AnimationHelper
         }
 
         /// <summary>Right and left around the object's place, less far each time.</summary>
-        private MotionCurves BuildShake(Vector3 rest, float frameRate)
+        private MotionCurves BuildShake(Transform target, float frameRate)
         {
+            var rest = GetPosition(target);
+            var distance = IsOnCanvas(target) ? uiShakeDistance : shakeDistance;
             var last = ToFrames(shakeDuration, frameRate);
             // Every side needs two frames, or a key would land on its neighbour.
             var sides = Mathf.Min(shakeCount * 2, last / 2);
@@ -299,7 +313,7 @@ namespace AnimationHelper
             for (var i = 0; i < sides; i++)
             {
                 var along = (i + 0.5f) / sides;
-                var reach = shakeDistance * (1f - (i / (float)sides));
+                var reach = distance * (1f - (i / (float)sides));
                 keys.Add(new MotionKey
                 {
                     Frame = Mathf.FloorToInt(along * last),
@@ -333,15 +347,17 @@ namespace AnimationHelper
             };
         }
 
-        private MotionCurves BuildFloat(Vector3 rest, int delay, float frameRate)
+        private MotionCurves BuildFloat(Transform target, int delay, float frameRate)
         {
+            var rest = GetPosition(target);
+            var distance = IsOnCanvas(target) ? uiFloatDistance : floatDistance;
             var last = ToFrames(floatDuration, frameRate) * Loops;
             return new MotionCurves
             {
                 Position = new[]
                 {
                     FlatCurve(rest.x, last, frameRate),
-                    WaveCurve(rest.y, floatDistance, floatDuration, delay, frameRate),
+                    WaveCurve(rest.y, distance, floatDuration, delay, frameRate),
                     FlatCurve(rest.z, last, frameRate)
                 }
             };
