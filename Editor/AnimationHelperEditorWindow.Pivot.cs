@@ -10,12 +10,15 @@ namespace AnimationHelper
 {
     /// <summary>
     /// Pivot tab. An object gets two parents: Base holds the place and the rotation, AnimPos below it starts at zero
-    /// and is the one to animate. The artwork keeps only its distance to the pivot and its own scale.
+    /// and is the one to animate. The artwork keeps only its distance to the pivot and its own scale. The user can
+    /// choose other name endings than "Base" and "AnimPos".
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow
     {
-        private const string AnimPosSuffix = "AnimPos";
-        private const string BaseSuffix = "Base";
+        private const string PrefsPivotBaseEnding = "AnimationHelper.Prefs.PivotBaseEnding";
+        private const string PrefsPivotAnimPosEnding = "AnimationHelper.Prefs.PivotAnimPosEnding";
+        private const string DefaultBaseEnding = "Base";
+        private const string DefaultAnimPosEnding = "AnimPos";
 
         private static readonly string[] PositionProperties = { "m_LocalPosition", "m_AnchoredPosition" };
         private static readonly string[] PositionAndRotationProperties =
@@ -51,6 +54,43 @@ namespace AnimationHelper
         private MessageType pivotMessageType;
         private GameObject pivotMessageTarget;
 
+        private static string BaseEnding => GetPivotEnding(PrefsPivotBaseEnding, DefaultBaseEnding);
+
+        private static string AnimPosEnding => GetPivotEnding(PrefsPivotAnimPosEnding, DefaultAnimPosEnding);
+
+        private static string GetPivotEnding(string prefsKey, string defaultEnding)
+        {
+            var ending = EditorPrefs.GetString(prefsKey, defaultEnding).Trim();
+            return ending.Length > 0 ? ending : defaultEnding;
+        }
+
+        private void DrawPivotEndingField(string label, string prefsKey, string defaultEnding)
+        {
+            EditorGUI.BeginChangeCheck();
+            var ending = EditorGUILayout.TextField(
+                new GUIContent(label, $"Added to the object's name for a new pivot. Empty means {defaultEnding}."),
+                EditorPrefs.GetString(prefsKey, defaultEnding));
+            if (EditorGUI.EndChangeCheck())
+            {
+                // A slash in a name breaks clip paths.
+                EditorPrefs.SetString(prefsKey, ending.Replace("/", string.Empty));
+                pivotPlanOutdated = true;
+            }
+        }
+
+        /// <summary>The default endings always count, so pivots made before the user chose others are still found.</summary>
+        private static bool IsBaseName(string objectName)
+        {
+            return objectName.EndsWith(BaseEnding, StringComparison.Ordinal)
+                || objectName.EndsWith(DefaultBaseEnding, StringComparison.Ordinal);
+        }
+
+        private static bool IsAnimPosName(string objectName)
+        {
+            return objectName.EndsWith(AnimPosEnding, StringComparison.Ordinal)
+                || objectName.EndsWith(DefaultAnimPosEnding, StringComparison.Ordinal);
+        }
+
         private void DrawPivotTab(GameObject go)
         {
             // Only before a layout pass: the notes must be the same for all events of one frame.
@@ -59,6 +99,10 @@ namespace AnimationHelper
                 pivotPlanOutdated = false;
                 pivotPlan = go != null ? BuildPivotPlan(go) : null;
             }
+
+            DrawPivotEndingField("Base ending", PrefsPivotBaseEnding, DefaultBaseEnding);
+            DrawPivotEndingField("Pivot ending", PrefsPivotAnimPosEnding, DefaultAnimPosEnding);
+            EditorGUILayout.Space(GroupSpacing);
 
             var plan = pivotPlan;
             EditorGUILayout.LabelField("Base", plan?.BaseName ?? "–", QuietPathStyle);
@@ -118,7 +162,7 @@ namespace AnimationHelper
         {
             var names = JoinClipNames(new List<AnimationClip>(plan.UnfitClips));
             return plan.IsMove
-                ? $"These clips have position keys on Base or on the artwork, which will not fit the new place: {names}"
+                ? $"These clips have position keys on {plan.BaseName} or on the artwork, which will not fit the new place: {names}"
                 : $"These clips have position or rotation keys on the object itself, which will not fit below the pivot: {names}";
         }
 
@@ -154,8 +198,8 @@ namespace AnimationHelper
             {
                 var label = plan != null && plan.IsMove ? "Move pivot in Scene…" : "Pick pivot in Scene…";
                 var tooltip = plan != null && plan.IsMove
-                    ? "Keys on AnimPos are not changed; the motion turns around the new point."
-                    : "Adds Base, which holds the place and rotation, and AnimPos at zero, which is the one to animate.";
+                    ? "Keys on the pivot are not changed; the motion turns around the new point."
+                    : "Adds two parents: the base holds the place and rotation, the pivot below it is at zero and is the one to animate.";
                 if (DrawMainButton(new GUIContent(label, tooltip)))
                 {
                     StartPickingPivot(go);
@@ -221,8 +265,8 @@ namespace AnimationHelper
             }
 
             var stem = GetPivotStemName(go.name);
-            plan.BaseName = t.parent != null ? GameObjectUtility.GetUniqueNameForSibling(t.parent, stem + BaseSuffix) : stem + BaseSuffix;
-            plan.AnimPosName = stem + AnimPosSuffix;
+            plan.BaseName = t.parent != null ? GameObjectUtility.GetUniqueNameForSibling(t.parent, stem + BaseEnding) : stem + BaseEnding;
+            plan.AnimPosName = stem + AnimPosEnding;
             // Base takes the rotation, so rotation keys only stay right when there is none to take.
             CollectClipsWithKeys(
                 t,
@@ -244,18 +288,16 @@ namespace AnimationHelper
         {
             baseTransform = null;
             animPos = null;
-            if (t.name.EndsWith(AnimPosSuffix, StringComparison.Ordinal)
-                && t.parent != null
-                && t.parent.name.EndsWith(BaseSuffix, StringComparison.Ordinal))
+            if (IsAnimPosName(t.name) && t.parent != null && IsBaseName(t.parent.name))
             {
                 baseTransform = t.parent;
                 animPos = t;
             }
-            else if (t.name.EndsWith(BaseSuffix, StringComparison.Ordinal))
+            else if (IsBaseName(t.name))
             {
                 foreach (Transform child in t)
                 {
-                    if (!child.name.EndsWith(AnimPosSuffix, StringComparison.Ordinal))
+                    if (!IsAnimPosName(child.name))
                     {
                         continue;
                     }
@@ -275,25 +317,18 @@ namespace AnimationHelper
             return animPos != null && animPos.childCount > 0;
         }
 
-        /// <summary>Drops "AnimPos" and "Base" endings, so a wrapped object does not get names like "AnimPosAnimPos".</summary>
+        /// <summary>Drops the pivot endings, so a wrapped object does not get names like "AnimPosAnimPos".</summary>
         private static string GetPivotStemName(string objectName)
         {
+            var endings = new[] { AnimPosEnding, BaseEnding, DefaultAnimPosEnding, DefaultBaseEnding };
             var stem = objectName;
-            while (true)
+            string ending;
+            while ((ending = Array.Find(endings, e => stem.EndsWith(e, StringComparison.Ordinal))) != null)
             {
-                if (stem.EndsWith(AnimPosSuffix, StringComparison.Ordinal))
-                {
-                    stem = stem.Substring(0, stem.Length - AnimPosSuffix.Length);
-                }
-                else if (stem.EndsWith(BaseSuffix, StringComparison.Ordinal))
-                {
-                    stem = stem.Substring(0, stem.Length - BaseSuffix.Length);
-                }
-                else
-                {
-                    return string.IsNullOrEmpty(stem) ? objectName : stem;
-                }
+                stem = stem.Substring(0, stem.Length - ending.Length);
             }
+
+            return string.IsNullOrEmpty(stem) ? objectName : stem;
         }
 
         private static void CollectChildClipsWithKeys(Transform parent, Transform except, HashSet<AnimationClip> result)
