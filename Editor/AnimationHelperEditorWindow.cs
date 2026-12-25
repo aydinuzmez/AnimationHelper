@@ -25,8 +25,7 @@ namespace AnimationHelper
         private const string PrefsPsdSortingLayerName = "AnimationHelper.Prefs.PsdSortingLayerName";
         private const string PrefsPsdPixelsPerUnit = "AnimationHelper.Prefs.PsdPixelsPerUnit";
         private const string PrefsPsdPixelsPerUnitMigration = "AnimationHelper.Prefs.PsdPixelsPerUnitMigrationDone";
-        private const string PrefsHierarchySortingLayerName = "AnimationHelper.Prefs.HierarchySortingLayerName";
-        private const string PrefsHierarchySortingOrder = "AnimationHelper.Prefs.HierarchySortingOrder";
+        private const string PrefsHierarchySortingAmount = "AnimationHelper.Prefs.HierarchySortingAmount";
         private const string PrefsHierarchyIncludeChildren = "AnimationHelper.Prefs.HierarchyIncludeChildren";
 
         private static readonly string[] HelperTabNames = { "Animation", "VFX", "Hierarchy", "PSD", "Paths", "Pivot" };
@@ -35,7 +34,7 @@ namespace AnimationHelper
         {
             "Ready-made motions to preview and paste in the Animation window",
             "Find the prefabs that have a Particle System",
-            "Sorting layer and order of the selection",
+            "Raise or lower the sorting orders of the selection",
             "Build objects from the layers of a PSD file",
             "Find and fix clip paths that lost their object",
             "Give an object a pivot that starts at zero, or move that pivot"
@@ -44,6 +43,7 @@ namespace AnimationHelper
         /// <summary>Default PPU of earlier versions, which stored it without the user choosing it.</summary>
         private const float LegacyDefaultPsdPixelsPerUnit = 100f;
 
+        private const int DefaultSortingAmount = 1;
         private const float DefaultJumpHeight = 1f;
         private const float DefaultUiJumpHeight = 150f;
         private const float DefaultDuration = 0.7f;
@@ -71,8 +71,7 @@ namespace AnimationHelper
         private bool psdExportUseSubfolder = true;
         private string psdSortingLayerName = "Default";
         private float psdPixelsPerUnit = PsdLayerPngExporter.DefaultSpritePixelsPerUnit;
-        private string hierarchySortingLayerName = "Default";
-        private int hierarchySortingOrder = 0;
+        private int hierarchySortingAmount = DefaultSortingAmount;
         private bool hierarchyIncludeChildren = true;
         private Vector2 windowScrollPos;
 
@@ -115,8 +114,7 @@ namespace AnimationHelper
                 psdPixelsPerUnit = PsdLayerPngExporter.DefaultSpritePixelsPerUnit;
             }
 
-            hierarchySortingLayerName = EditorPrefs.GetString(PrefsHierarchySortingLayerName, "Default");
-            hierarchySortingOrder = EditorPrefs.GetInt(PrefsHierarchySortingOrder, 0);
+            hierarchySortingAmount = EditorPrefs.GetInt(PrefsHierarchySortingAmount, DefaultSortingAmount);
             hierarchyIncludeChildren = EditorPrefs.GetBool(PrefsHierarchyIncludeChildren, true);
 
             psdExportUseSubfolder = EditorPrefs.GetBool(PrefsPsdExportUseSubfolder, true);
@@ -164,12 +162,6 @@ namespace AnimationHelper
         private void OnSelectionChange()
         {
             var go = Selection.activeGameObject;
-            if (go != null && TryGetTargetSortingInfo(go, out var sLayer, out var sOrder))
-            {
-                hierarchySortingLayerName = sLayer;
-                hierarchySortingOrder = sOrder;
-            }
-
             if (pickingPivot)
             {
                 StopPickingPivot();
@@ -280,8 +272,7 @@ namespace AnimationHelper
 
                 EditorPrefs.SetBool(PrefsPsdExportUseSubfolder, psdExportUseSubfolder);
                 EditorPrefs.SetString(PrefsPsdSortingLayerName, psdSortingLayerName);
-                EditorPrefs.SetString(PrefsHierarchySortingLayerName, hierarchySortingLayerName);
-                EditorPrefs.SetInt(PrefsHierarchySortingOrder, hierarchySortingOrder);
+                EditorPrefs.SetInt(PrefsHierarchySortingAmount, hierarchySortingAmount);
                 EditorPrefs.SetBool(PrefsHierarchyIncludeChildren, hierarchyIncludeChildren);
 
                 if (psdExportFolderAsset != null)
@@ -321,7 +312,7 @@ namespace AnimationHelper
                     DrawVfxFinderTab();
                     break;
                 case 2:
-                    DrawHierarchyTab(go);
+                    DrawHierarchyTab();
                     break;
                 case 3:
                     DrawPsdTab();
@@ -358,84 +349,6 @@ namespace AnimationHelper
                     DrawPivotFooter(go);
                     break;
             }
-        }
-
-        public static string[] GetProjectSortingLayerNames()
-        {
-            var layers = SortingLayer.layers;
-            if (layers == null || layers.Length == 0)
-            {
-                return new[] { "Default" };
-            }
-
-            var names = new string[layers.Length];
-            for (var i = 0; i < layers.Length; i++)
-            {
-                names[i] = layers[i].name;
-            }
-
-            return names;
-        }
-
-        public static string DrawSortingLayerPopup(GUIContent label, string currentLayerName)
-        {
-            var names = GetProjectSortingLayerNames();
-            var idx = 0;
-            for (var i = 0; i < names.Length; i++)
-            {
-                if (names[i] == currentLayerName)
-                {
-                    idx = i;
-                    break;
-                }
-            }
-
-            EditorGUI.BeginChangeCheck();
-            var newIdx = EditorGUILayout.Popup(label, idx, names);
-            if (EditorGUI.EndChangeCheck() && newIdx >= 0 && newIdx < names.Length)
-            {
-                return names[newIdx];
-            }
-
-            return currentLayerName;
-        }
-
-        public static bool TryGetTargetSortingInfo(GameObject go, out string sortingLayer, out int sortingOrder)
-        {
-            sortingLayer = "Default";
-            sortingOrder = 0;
-            if (go == null)
-            {
-                return false;
-            }
-
-            var r = go.GetComponent<Renderer>();
-            if (r == null)
-            {
-                r = go.GetComponentInChildren<Renderer>(true);
-            }
-
-            if (r != null)
-            {
-                sortingLayer = r.sortingLayerName;
-                sortingOrder = r.sortingOrder;
-                return true;
-            }
-
-            var c = go.GetComponent<Canvas>();
-            if (c == null)
-            {
-                c = go.GetComponentInChildren<Canvas>(true);
-            }
-
-            if (c != null)
-            {
-                sortingLayer = c.sortingLayerName;
-                sortingOrder = c.sortingOrder;
-                return true;
-            }
-
-            return false;
         }
     }
 }
