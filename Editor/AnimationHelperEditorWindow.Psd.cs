@@ -11,148 +11,132 @@ namespace AnimationHelper
     {
         private void DrawPsdTab()
         {
+            var lineHeight = GUILayout.Height(EditorGUIUtility.singleLineHeight);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Browse external PSD…", GUILayout.Height(ButtonHeightStandard)))
-                {
-                    var p = EditorUtility.OpenFilePanel("Photoshop PSD", "", "psd");
-                    if (!string.IsNullOrEmpty(p))
-                    {
-                        externalPsdFullPath = p;
-                        EditorPrefs.SetString(PrefsExternalPsdPath, externalPsdFullPath);
-                    }
-                }
-
-                if (GUILayout.Button("Clear", GUILayout.Width(72), GUILayout.Height(ButtonHeightStandard)))
+                var hasPsd = !string.IsNullOrEmpty(externalPsdFullPath);
+                EditorGUILayout.LabelField(
+                    new GUIContent("PSD file"),
+                    new GUIContent(hasPsd ? Path.GetFileName(externalPsdFullPath) : "None", externalPsdFullPath),
+                    QuietPathStyle,
+                    GUILayout.MinWidth(0f));
+                if (hasPsd && GUILayout.Button(new GUIContent("×", "Forget this file"), GUILayout.Width(20f), lineHeight))
                 {
                     externalPsdFullPath = string.Empty;
                     EditorPrefs.DeleteKey(PrefsExternalPsdPath);
                 }
+
+                if (GUILayout.Button("Browse…", GUILayout.Width(66f), lineHeight))
+                {
+                    EditorApplication.delayCall += BrowsePsdFile;
+                }
             }
 
-            if (!string.IsNullOrEmpty(externalPsdFullPath))
-            {
-                EditorGUILayout.Space(4f);
-                EditorGUILayout.LabelField(new GUIContent("PSD file"), new GUIContent(externalPsdFullPath, externalPsdFullPath), EditorStyles.miniLabel);
-            }
-
-            EditorGUILayout.Space(SpacingJumpSubsection);
             using (new EditorGUILayout.HorizontalScope())
             {
                 // Label goes on the field itself: a separate PrefixLabel reserves the label width twice and overflows the window.
                 psdExportFolderAsset = EditorGUILayout.ObjectField(
-                    new GUIContent(
-                        "PNG folder",
-                        "Layer PNGs are written here. Drag a folder from the Project window or use Browse to pick a path under Assets."),
+                    new GUIContent("PNG folder", "Layer PNGs are written here. Drag a folder from the Project window or browse for one under Assets."),
                     psdExportFolderAsset,
                     typeof(DefaultAsset),
                     false,
-                    GUILayout.ExpandWidth(true));
-
-                if (GUILayout.Button("Browse…", GUILayout.Width(96), GUILayout.Height(ButtonHeightStandard)))
+                    GUILayout.MinWidth(0f));
+                if (GUILayout.Button("Browse…", GUILayout.Width(66f), lineHeight))
                 {
-                    var abs = EditorUtility.OpenFolderPanel("PNG output folder", Application.dataPath, "");
-                    if (!string.IsNullOrEmpty(abs))
+                    EditorApplication.delayCall += BrowsePngFolder;
+                }
+            }
+
+            psdExportUseSubfolder = EditorGUILayout.Toggle(
+                new GUIContent(
+                    "Own subfolder",
+                    "On: PNGs go to «PSDFileName_layers» inside the chosen folder. Off: directly into the chosen folder."),
+                psdExportUseSubfolder);
+
+            EditorGUILayout.Space(GroupSpacing);
+            DrawPsdPixelsPerUnitField();
+            DrawPsdSortingLayerPopup();
+        }
+
+        private static GUIStyle s_QuietPathStyle;
+
+        private static GUIStyle QuietPathStyle => s_QuietPathStyle ??= new GUIStyle(EditorStyles.label) { clipping = TextClipping.Ellipsis };
+
+        private void BrowsePsdFile()
+        {
+            var path = EditorUtility.OpenFilePanel("Photoshop PSD", "", "psd");
+            if (!string.IsNullOrEmpty(path))
+            {
+                externalPsdFullPath = path;
+                EditorPrefs.SetString(PrefsExternalPsdPath, externalPsdFullPath);
+                Repaint();
+            }
+        }
+
+        private void BrowsePngFolder()
+        {
+            var abs = EditorUtility.OpenFolderPanel("PNG output folder", Application.dataPath, "");
+            if (!string.IsNullOrEmpty(abs))
+            {
+                var dataPath = Application.dataPath;
+                if (!abs.StartsWith(dataPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    EditorUtility.DisplayDialog(
+                        "PSD",
+                        "The selected folder must be inside the project Assets folder (e.g. …/MyProject/Assets/Textures).",
+                        "OK");
+                }
+                else
+                {
+                    var rel = ("Assets" + abs.Substring(dataPath.Length)).Replace("\\", "/");
+                    if (AssetDatabase.IsValidFolder(rel))
                     {
-                        var dataPath = Application.dataPath;
-                        if (!abs.StartsWith(dataPath, StringComparison.OrdinalIgnoreCase))
+                        psdExportFolderAsset = AssetDatabase.LoadAssetAtPath<DefaultAsset>(rel);
+                        var g = AssetDatabase.AssetPathToGUID(rel);
+                        if (!string.IsNullOrEmpty(g))
                         {
-                            EditorUtility.DisplayDialog(
-                                "PSD",
-                                "The selected folder must be inside the project Assets folder (e.g. …/MyProject/Assets/Textures).",
-                                "OK");
-                        }
-                        else
-                        {
-                            var rel = ("Assets" + abs.Substring(dataPath.Length)).Replace("\\", "/");
-                            if (AssetDatabase.IsValidFolder(rel))
-                            {
-                                psdExportFolderAsset = AssetDatabase.LoadAssetAtPath<DefaultAsset>(rel);
-                                var g = AssetDatabase.AssetPathToGUID(rel);
-                                if (!string.IsNullOrEmpty(g))
-                                {
-                                    EditorPrefs.SetString(PrefsPsdExportFolderGuid, g);
-                                }
-                            }
+                            EditorPrefs.SetString(PrefsPsdExportFolderGuid, g);
                         }
                     }
                 }
             }
 
-            EditorGUILayout.Space(4f);
-            psdExportUseSubfolder = EditorGUILayout.Toggle(
-                new GUIContent(
-                    "Own subfolder",
-                    "When enabled, PNGs are written under «PSDFileName_layers» inside the chosen folder; when disabled, directly into the selected folder."),
-                psdExportUseSubfolder);
+            Repaint();
+        }
 
-            EditorGUILayout.Space(SpacingJumpSubsection);
-            DrawPsdPixelsPerUnitField();
-            DrawPsdSortingLayerPopup();
-
-            var useExternal = !string.IsNullOrEmpty(externalPsdFullPath) && File.Exists(externalPsdFullPath);
-            var exportFolderOk = psdExportFolderAsset != null &&
+        /// <summary>The status names one missing thing at a time, in the order they are needed.</summary>
+        private void DrawPsdFooter()
+        {
+            var hasPsd = !string.IsNullOrEmpty(externalPsdFullPath) && File.Exists(externalPsdFullPath);
+            var hasFolder = psdExportFolderAsset != null &&
                 AssetDatabase.IsValidFolder(AssetDatabase.GetAssetPath(psdExportFolderAsset));
-            var canRun = useExternal && exportFolderOk;
-
-            EditorGUILayout.Space(SpacingSubsection);
-            using (new EditorGUI.DisabledScope(!canRun))
+            if (!hasPsd)
             {
-                if (GUILayout.Button(
-                        new GUIContent(
-                            "Build hierarchy",
-                            "Creates one object per PSD layer under the selected object. Layers hidden in Photoshop are created inactive; layer opacity, blend modes and effects are not applied.\n\n" +
-                            "If the layers cannot be read directly, the PSD is copied under Assets and its Sprites are used, which needs the «2D PSD Importer» package."),
-                        GUILayout.Height(ButtonHeightPrimary)))
+                DrawStatus(MessageType.Warning, string.IsNullOrEmpty(externalPsdFullPath) ? "Choose a PSD file" : "The PSD file is no longer there");
+            }
+            else if (!hasFolder)
+            {
+                DrawStatus(MessageType.Warning, "Choose a PNG folder under Assets");
+            }
+            else if (Selection.activeTransform == null)
+            {
+                DrawStatus(MessageType.Warning, "Select the parent object for the layers");
+            }
+            else
+            {
+                DrawStatus(MessageType.None, $"The layers go under {Selection.activeTransform.name}");
+            }
+
+            using (new EditorGUI.DisabledScope(!hasPsd || !hasFolder))
+            {
+                if (DrawMainButton(new GUIContent(
+                        "Build hierarchy",
+                        "Creates one object per PSD layer under the selected object. Layers hidden in Photoshop are created inactive; layer opacity, blend modes and effects are not applied.\n\n" +
+                        "If the layers cannot be read directly, the PSD is copied under Assets and its Sprites are used, which needs the «2D PSD Importer» package.")))
                 {
                     // Outside OnGUI: the build opens dialogs, which would break the current layout pass.
                     EditorApplication.delayCall += TryCreatePsdHierarchyFromPsdTab;
                 }
-            }
-
-            DrawPsdWarnings(useExternal, exportFolderOk);
-        }
-
-        private void DrawPsdWarnings(bool useExternal, bool exportFolderOk)
-        {
-            var needParent = Selection.activeTransform == null;
-            var needFolder = !exportFolderOk;
-            var needPsd = !useExternal;
-            if (!needParent && !needFolder && !needPsd)
-            {
-                return;
-            }
-
-            EditorGUILayout.Space(SpacingStackedHelpBox);
-            if (needParent)
-            {
-                EditorGUILayout.HelpBox(
-                    "Select a parent GameObject in the Hierarchy to attach layers under.",
-                    MessageType.Warning);
-            }
-
-            if (needFolder)
-            {
-                if (needParent)
-                {
-                    EditorGUILayout.Space(SpacingStackedHelpBox);
-                }
-
-                EditorGUILayout.HelpBox(
-                    "Choose a project folder under Assets for PNG output.",
-                    MessageType.Warning);
-            }
-
-            if (needPsd)
-            {
-                if (needParent || needFolder)
-                {
-                    EditorGUILayout.Space(SpacingStackedHelpBox);
-                }
-
-                EditorGUILayout.HelpBox(
-                    "Use «Browse external PSD…» to select a .psd file on disk.",
-                    MessageType.Warning);
             }
         }
 
@@ -161,8 +145,8 @@ namespace AnimationHelper
             EditorGUI.BeginChangeCheck();
             var newPpu = EditorGUILayout.FloatField(
                 new GUIContent(
-                    "Pixels Per Unit",
-                    "Pixels Per Unit applied to exported layer Sprites and used to position hierarchy GameObjects (default: 156)."),
+                    "Pixels per unit",
+                    "Applied to exported layer Sprites and used to position hierarchy GameObjects (default: 156)."),
                 psdPixelsPerUnit);
             if (EditorGUI.EndChangeCheck())
             {
@@ -201,7 +185,7 @@ namespace AnimationHelper
             EditorGUI.BeginChangeCheck();
             var newIdx = EditorGUILayout.Popup(
                 new GUIContent(
-                    "Sorting Layer",
+                    "Sorting layer",
                     "All created SpriteRenderers use this sorting layer (Tags and Layers)."),
                 idx,
                 names);

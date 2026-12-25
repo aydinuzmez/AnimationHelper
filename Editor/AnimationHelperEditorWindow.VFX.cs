@@ -9,8 +9,6 @@ namespace AnimationHelper
 {
     public sealed partial class AnimationHelperEditorWindow
     {
-        private const float VfxPrefabListHeight = 260f;
-
         [Serializable]
         private sealed class VfxPrefabEntry
         {
@@ -48,39 +46,51 @@ namespace AnimationHelper
 
         private void DrawVfxFinderTab()
         {
-            if (GUILayout.Button(
-                    new GUIContent(
-                        vfxPrefabsScanned ? "Yeniden tara" : "Projeyi tara",
-                        "Assets altında, kendisinde veya alt objelerinde Particle System olan tüm prefab'ları listeler. İsme tıklayınca prefab Project penceresinde seçilir."),
-                    GUILayout.Height(ButtonHeightPrimary)))
+            if (!vfxPrefabsScanned)
+            {
+                GUILayout.FlexibleSpace();
+                return;
+            }
+
+            vfxPrefabFilter = EditorGUILayout.TextField(vfxPrefabFilter, EditorStyles.toolbarSearchField);
+            EditorGUILayout.Space(SpacingTight);
+
+            vfxPrefabScrollPos = EditorGUILayout.BeginScrollView(vfxPrefabScrollPos);
+            foreach (var entry in GetFilteredVfxPrefabs())
+            {
+                DrawVfxPrefabRow(entry);
+            }
+
+            EditorGUILayout.EndScrollView();
+        }
+
+        private void DrawVfxFinderFooter()
+        {
+            if (!vfxPrefabsScanned)
+            {
+                DrawStatus(MessageType.None, "Finds the prefabs that have a Particle System");
+            }
+            else
+            {
+                var shown = GetFilteredVfxPrefabs().Count;
+                DrawStatus(MessageType.None, shown == vfxPrefabs.Count ? Count(shown, "prefab") : $"{shown} of {vfxPrefabs.Count} prefabs");
+            }
+
+            if (DrawMainButton(new GUIContent(
+                    vfxPrefabsScanned ? "Scan again" : "Scan project",
+                    "Lists every prefab under Assets with a Particle System on it or on a child. Click a name to select the prefab.")))
             {
                 // Outside OnGUI: the progress bar would break the current layout pass.
                 EditorApplication.delayCall += ScanVfxPrefabs;
             }
+        }
 
-            if (vfxPrefabsScanned)
-            {
-                EditorGUILayout.Space(SpacingTight);
-                vfxPrefabFilter = EditorGUILayout.TextField(
-                    new GUIContent("Ara", "Prefab adında veya klasör yolunda arar."),
-                    vfxPrefabFilter);
-
-                var visible = string.IsNullOrWhiteSpace(vfxPrefabFilter)
-                    ? vfxPrefabs
-                    : vfxPrefabs.FindAll(e =>
-                        e.AssetPath.IndexOf(vfxPrefabFilter.Trim(), StringComparison.OrdinalIgnoreCase) >= 0);
-                EditorGUILayout.LabelField("Bulunan", $"{visible.Count} / {vfxPrefabs.Count} prefab", EditorStyles.miniLabel);
-
-                vfxPrefabScrollPos = EditorGUILayout.BeginScrollView(
-                    vfxPrefabScrollPos,
-                    GUILayout.Height(VfxPrefabListHeight));
-                foreach (var entry in visible)
-                {
-                    DrawVfxPrefabRow(entry);
-                }
-
-                EditorGUILayout.EndScrollView();
-            }
+        /// <summary>Searches the prefab's name and folder.</summary>
+        private List<VfxPrefabEntry> GetFilteredVfxPrefabs()
+        {
+            return string.IsNullOrWhiteSpace(vfxPrefabFilter)
+                ? vfxPrefabs
+                : vfxPrefabs.FindAll(e => e.AssetPath.IndexOf(vfxPrefabFilter.Trim(), StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private void DrawVfxPrefabRow(VfxPrefabEntry entry)
@@ -99,19 +109,20 @@ namespace AnimationHelper
                     }
                     else
                     {
-                        ShowNotification(new GUIContent("Prefab bulunamadı, yeniden tarayın."));
+                        ShowNotification(new GUIContent("Prefab not found, scan again."));
                     }
                 }
 
                 GUILayout.Label(
-                    new GUIContent(entry.ParticleSystemCount.ToString(), "Particle System sayısı"),
+                    new GUIContent(entry.ParticleSystemCount.ToString(), "Number of Particle Systems"),
                     EditorStyles.centeredGreyMiniLabel,
                     GUILayout.Width(32f),
                     GUILayout.Height(ButtonHeightStandard));
 
                 if (GUILayout.Button(
-                        new GUIContent("Aç", "Prefab Mode'da aç"),
-                        GUILayout.Width(40f),
+                        new GUIContent("Open", "Open in Prefab Mode"),
+                        EditorStyles.miniButton,
+                        GUILayout.Width(48f),
                         GUILayout.Height(ButtonHeightStandard)))
                 {
                     var path = entry.AssetPath;
@@ -138,7 +149,7 @@ namespace AnimationHelper
                 {
                     var path = AssetDatabase.GUIDToAssetPath(guids[i]);
                     if (EditorUtility.DisplayCancelableProgressBar(
-                            "Particle System prefab'ları",
+                            "Particle System prefabs",
                             path,
                             (float)i / guids.Length))
                     {

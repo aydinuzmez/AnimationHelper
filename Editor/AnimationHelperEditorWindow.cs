@@ -28,7 +28,17 @@ namespace AnimationHelper
         private const string PrefsHierarchySortingOrder = "AnimationHelper.Prefs.HierarchySortingOrder";
         private const string PrefsHierarchyIncludeChildren = "AnimationHelper.Prefs.HierarchyIncludeChildren";
 
-        private static readonly string[] HelperTabNames = { "Animation", "VFX Finder", "Hierarchy", "PSD", "Broken Paths", "AnimPos" };
+        private static readonly string[] HelperTabNames = { "Animation", "VFX", "Hierarchy", "PSD", "Paths", "Pivot" };
+
+        private static readonly string[] HelperTabTooltips =
+        {
+            "Ready-made motions to preview and paste in the Animation window",
+            "Find the prefabs that have a Particle System",
+            "Sorting layer and order of the selection",
+            "Build objects from the layers of a PSD file",
+            "Find and fix clip paths that lost their object",
+            "Create AnimPos and Base pivots at a point in the Scene view"
+        };
 
         /// <summary>Default PPU of earlier versions, which stored it without the user choosing it.</summary>
         private const float LegacyDefaultPsdPixelsPerUnit = 100f;
@@ -41,30 +51,6 @@ namespace AnimationHelper
         private const float DefaultBounceStrength = 0.45f;
         private const float DefaultFrameRate = 60f;
 
-        /// <summary>Vertical spacing between the tabs and their content.</summary>
-        private const float SpacingUnderTabs = 10f;
-
-        /// <summary>Vertical inset from the editor window top/bottom.</summary>
-        private const float WindowPaddingV = 8f;
-
-        /// <summary>Tight gap between related controls.</summary>
-        private const float SpacingTight = 4f;
-
-        /// <summary>Space above the main button of a tab.</summary>
-        private const float SpacingSubsection = 10f;
-
-        /// <summary>Space between stacked HelpBoxes at the bottom of a tab.</summary>
-        private const float SpacingStackedHelpBox = 8f;
-
-        /// <summary>Tight vertical gap inside Inspector-style foldouts (Animation tab).</summary>
-        private const float SpacingJumpSubsection = 6f;
-
-        /// <summary>Primary action buttons (Preview/Copy, Build hierarchy).</summary>
-        private const float ButtonHeightPrimary = 28f;
-
-        /// <summary>Secondary row buttons (browse, clear).</summary>
-        private const float ButtonHeightStandard = 22f;
-
         // Serialized so that Undo covers them; EditorPrefs still holds the last used values.
         [SerializeField] private float jumpHeight = DefaultJumpHeight;
         [SerializeField] private float duration = DefaultDuration;
@@ -73,6 +59,7 @@ namespace AnimationHelper
         [SerializeField] private int bounceCount = DefaultBounceCount;
         [SerializeField] private float bounceStrength = DefaultBounceStrength;
         private string motionMessage = string.Empty;
+        private string motionDetails = string.Empty;
         private MessageType motionMessageType = MessageType.None;
         private MotionCopyState copiedMotionState;
 
@@ -90,77 +77,6 @@ namespace AnimationHelper
         private bool hierarchyIncludeChildren = true;
         private Vector2 windowScrollPos;
 
-        /// <summary>Tab toolbar row height: one editor line plus vertical padding, with a 36px minimum so labels are not clipped on scaled UI.</summary>
-        private static float HelperTabToolbarHeight =>
-            Mathf.Max(36f, EditorGUIUtility.singleLineHeight + 16f);
-
-        private GUIStyle _helperTabGridStyle;
-
-        private GUIStyle HelperTabGridStyle
-        {
-            get
-            {
-                if (_helperTabGridStyle == null)
-                {
-                    _helperTabGridStyle = new GUIStyle(EditorStyles.toolbarButton);
-                    var fs = EditorStyles.toolbarButton.fontSize;
-                    if (fs < 8)
-                    {
-                        fs = 12;
-                    }
-
-                    _helperTabGridStyle.fontSize = Mathf.Clamp(fs, 11, 13);
-                    _helperTabGridStyle.fontStyle = FontStyle.Bold;
-                    _helperTabGridStyle.stretchHeight = false;
-                    _helperTabGridStyle.alignment = TextAnchor.MiddleCenter;
-                    // toolbarButton adds margins that ignore GUILayout.Height — flatten so row height is respected.
-                    _helperTabGridStyle.margin = new RectOffset(0, 0, 0, 0);
-                    var p = _helperTabGridStyle.padding;
-                    _helperTabGridStyle.padding = new RectOffset(p.left, p.right, 4, 4);
-                    // Two-word names take two lines in a narrow window.
-                    _helperTabGridStyle.wordWrap = true;
-                }
-
-                // Re-apply: line height / UI scale can change while the window stays open.
-                _helperTabGridStyle.fixedHeight = HelperTabToolbarHeight;
-                return _helperTabGridStyle;
-            }
-        }
-
-        /// <summary>Horizontal inset similar to default Inspector content (avoid RectOffset static fields — not allowed on EditorWindow).</summary>
-        private const int InspectorSideMarginPx = 13;
-
-        /// <summary>While resizing or docking, position.width and EditorGUIUtility.currentViewWidth can differ for one frame. Use the larger value so the label column does not jump.</summary>
-        private float HostViewWidthPixels()
-        {
-            var pw = position.width;
-            var cv = EditorGUIUtility.currentViewWidth;
-            if (pw > 1f && cv > 1f)
-            {
-                return Mathf.Max(pw, cv);
-            }
-
-            if (pw > 1f)
-            {
-                return pw;
-            }
-
-            if (cv > 1f)
-            {
-                return cv;
-            }
-
-            return 400f;
-        }
-
-        /// <summary>Matches the Inspector: label width = (hostViewWidth - 53) * 0.45... The 53px is Inspector chrome; 0.45 is the label ratio.</summary>
-        private static float ComputeInspectorLabelWidth(float hostViewWidth)
-        {
-            const float kInspectorChrome = 53f;
-            const float kLabelRatio = 0.45f;
-            return Mathf.Clamp((hostViewWidth - kInspectorChrome) * kLabelRatio, 100f, 800f);
-        }
-
         [MenuItem("Tools/Animation Helper")]
         private static void Open()
         {
@@ -175,6 +91,8 @@ namespace AnimationHelper
             SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
             SceneView.duringSceneGui += HierarchyScenePickReparentGui;
             Undo.undoRedoPerformed += OnMotionUndoRedo;
+            Undo.undoRedoPerformed += OnPathsUndoRedo;
+            AnimationUtility.onCurveWasModified += OnClipCurveModified;
         }
 
         private void LoadSettings()
@@ -237,6 +155,8 @@ namespace AnimationHelper
         private void OnDisable()
         {
             Undo.undoRedoPerformed -= OnMotionUndoRedo;
+            Undo.undoRedoPerformed -= OnPathsUndoRedo;
+            AnimationUtility.onCurveWasModified -= OnClipCurveModified;
             StopPreview();
             EditorApplication.update -= FollowSelectionWithCopiedMotion;
             SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
@@ -252,7 +172,23 @@ namespace AnimationHelper
                 hierarchySortingOrder = sOrder;
             }
 
-            Repaint();
+            ForgetBrokenPathsOfOtherObjects(go);
+            RefreshClipOverview();
+        }
+
+        private void OnHierarchyChange()
+        {
+            RefreshClipOverview();
+        }
+
+        private void OnProjectChange()
+        {
+            RefreshClipOverview();
+        }
+
+        private void OnFocus()
+        {
+            RefreshClipOverview();
         }
 
         private void OnGUI()
@@ -262,11 +198,10 @@ namespace AnimationHelper
             var prevIndent = EditorGUI.indentLevel;
             EditorGUI.indentLevel = 0;
 
-            var hostW = HostViewWidthPixels();
-
-            // Same rules as the default Inspector IMGUI (Sprite Renderer, etc.) — wideMode uses same width as label column.
-            EditorGUIUtility.wideMode = hostW > 330f;
-            EditorGUIUtility.labelWidth = ComputeInspectorLabelWidth(hostW);
+            var prevFieldWidth = EditorGUIUtility.fieldWidth;
+            EditorGUIUtility.wideMode = true;
+            EditorGUIUtility.labelWidth = LabelWidth;
+            EditorGUIUtility.fieldWidth = SliderFieldWidth;
 
             try
             {
@@ -275,6 +210,7 @@ namespace AnimationHelper
             finally
             {
                 EditorGUIUtility.labelWidth = prevLabelWidth;
+                EditorGUIUtility.fieldWidth = prevFieldWidth;
                 EditorGUIUtility.wideMode = prevWideMode;
                 EditorGUI.indentLevel = prevIndent;
             }
@@ -282,12 +218,6 @@ namespace AnimationHelper
 
         private void OnGUIContent()
         {
-            windowScrollPos = EditorGUILayout.BeginScrollView(windowScrollPos);
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Space(InspectorSideMarginPx);
-            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
-            GUILayout.Space(WindowPaddingV);
-
             var go = Selection.activeGameObject;
 
             EditorGUI.BeginChangeCheck();
@@ -304,48 +234,41 @@ namespace AnimationHelper
             }
 
             var visibleTabs = GetVisibleTabs();
-            // The open tab was hidden: show the first one instead.
-            var visibleIndex = Mathf.Max(0, visibleTabs.IndexOf(EditorPrefs.GetInt(PrefsHelperTab, 0)));
-            var helperTab = visibleTabs[visibleIndex];
-            var newHelperTab = visibleTabs[DrawTabsAndSettingsButton(visibleTabs.ConvertAll(i => HelperTabNames[i]), visibleIndex)];
-
-            if (newHelperTab != helperTab)
+            var openTab = EditorPrefs.GetInt(PrefsHelperTab, 0);
+            if (!visibleTabs.Contains(openTab))
             {
-                EditorPrefs.SetInt(PrefsHelperTab, newHelperTab);
+                openTab = visibleTabs[0];
             }
 
-            helperTab = newHelperTab;
-
-            EditorGUILayout.Space(SpacingUnderTabs);
-
-            if (helperTab == 0)
+            var clickedTab = DrawTabRow(visibleTabs, openTab);
+            if (clickedTab != openTab)
             {
-                DrawAnimationTab();
+                OpenTab(clickedTab);
+                // Another tab has another layout, so it is drawn from the next event on.
+                GUIUtility.ExitGUI();
             }
 
-            if (helperTab == 1)
+            // The VFX list scrolls by itself, below its search field.
+            var ownScroll = openTab == 1;
+            if (!ownScroll)
             {
-                DrawVfxFinderTab();
+                windowScrollPos = EditorGUILayout.BeginScrollView(windowScrollPos);
             }
 
-            if (helperTab == 2)
+            using (new EditorGUILayout.VerticalScope(BodyStyle, GUILayout.ExpandHeight(ownScroll)))
             {
-                DrawHierarchyTab(go);
+                DrawTabBody(openTab, go);
             }
 
-            if (helperTab == 3)
+            if (!ownScroll)
             {
-                DrawPsdTab();
+                EditorGUILayout.EndScrollView();
             }
 
-            if (helperTab == 4)
+            EditorGUI.DrawRect(GUILayoutUtility.GetRect(0f, 1f, GUILayout.ExpandWidth(true)), LineColor);
+            using (new EditorGUILayout.VerticalScope(FooterStyle))
             {
-                DrawBrokenPathsTab(go);
-            }
-
-            if (helperTab == 5)
-            {
-                DrawAnimPosTab(go);
+                DrawTabFooter(openTab, go);
             }
 
             if (EditorGUI.EndChangeCheck())
@@ -371,26 +294,66 @@ namespace AnimationHelper
                     EditorPrefs.DeleteKey(PrefsPsdExportFolderGuid);
                 }
             }
+        }
 
-            if (go == null && helperTab == 0)
-            {
-                EditorGUILayout.Space(SpacingStackedHelpBox);
-                EditorGUILayout.HelpBox("No GameObject selected.", MessageType.Warning);
-            }
-            else if (s_Animating)
-            {
-                EditorGUILayout.Space(SpacingStackedHelpBox);
-                EditorGUILayout.LabelField(
-                    $"Previewing {s_PreviewTargets.Count} object(s)" +
-                    (s_PreviewPaused ? " — paused while you are in the Animation window" : "…"),
-                    EditorStyles.wordWrappedMiniLabel);
-            }
+        private void OpenTab(int tab)
+        {
+            // Its Stop button and status are on the Animation tab only.
+            StopPreview();
+            EditorPrefs.SetInt(PrefsHelperTab, tab);
+            windowScrollPos = Vector2.zero;
+            GUI.FocusControl(null);
+            Repaint();
+        }
 
-            GUILayout.Space(WindowPaddingV);
-            EditorGUILayout.EndVertical();
-            GUILayout.Space(InspectorSideMarginPx);
-            EditorGUILayout.EndHorizontal();
-            EditorGUILayout.EndScrollView();
+        private void DrawTabBody(int tab, GameObject go)
+        {
+            switch (tab)
+            {
+                case 0:
+                    DrawAnimationTab();
+                    break;
+                case 1:
+                    DrawVfxFinderTab();
+                    break;
+                case 2:
+                    DrawHierarchyTab(go);
+                    break;
+                case 3:
+                    DrawPsdTab();
+                    break;
+                case 4:
+                    DrawBrokenPathsTab(go);
+                    break;
+                case 5:
+                    DrawPivotTab(go);
+                    break;
+            }
+        }
+
+        private void DrawTabFooter(int tab, GameObject go)
+        {
+            switch (tab)
+            {
+                case 0:
+                    DrawAnimationFooter();
+                    break;
+                case 1:
+                    DrawVfxFinderFooter();
+                    break;
+                case 2:
+                    DrawHierarchyFooter(go);
+                    break;
+                case 3:
+                    DrawPsdFooter();
+                    break;
+                case 4:
+                    DrawBrokenPathsFooter(go);
+                    break;
+                case 5:
+                    DrawPivotFooter(go);
+                    break;
+            }
         }
 
         public static string[] GetProjectSortingLayerNames()

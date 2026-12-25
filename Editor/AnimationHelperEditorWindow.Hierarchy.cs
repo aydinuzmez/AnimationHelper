@@ -31,43 +31,48 @@ namespace AnimationHelper
         private static readonly Color ScenePickBannerFill = new Color(0.5f, 0.06f, 0.06f, 0.96f);
         private static readonly Color ScenePickBannerTopAccent = new Color(1f, 0.38f, 0.38f, 1f);
 
-        private void DrawAnimPosTab(GameObject go)
+        /// <summary>What the last draw of the Hierarchy tab found on the selection; its footer works on the same objects.</summary>
+        private List<Renderer> sortingRenderers = new List<Renderer>();
+        private List<Canvas> sortingCanvases = new List<Canvas>();
+
+        private void DrawPivotTab(GameObject go)
+        {
+            var stem = go != null ? TruncateForLabel(GetAnimPosHierarchyStemName(go.name), 42) : "…";
+            EditorGUILayout.LabelField("Base", $"{stem}Base");
+            EditorGUILayout.LabelField("Pivot", $"{stem}AnimPos");
+            EditorGUILayout.LabelField("Object", go != null ? go.name : "…");
+        }
+
+        private void DrawPivotFooter(GameObject go)
         {
             if (s_HierarchyAwaitingScenePickReparent)
             {
-                if (GUILayout.Button("Cancel pick", GUILayout.Height(ButtonHeightPrimary)))
+                DrawStatus(MessageType.Warning, "Click in the Scene view, or press Esc to cancel");
+                if (GUILayout.Button("Cancel", GUILayout.Height(FooterButtonHeight)))
                 {
                     CancelScenePickReparent();
                 }
-            }
-            else
-            {
-                var stem = TruncateForLabel(go != null ? GetAnimPosHierarchyStemName(go.name) : "Selection", 42);
-                using (new EditorGUI.DisabledScope(go == null))
-                {
-                    if (GUILayout.Button(
-                            new GUIContent(
-                                "Create AnimPos & Base at pick…",
-                                $"Then left-click in the Scene view. The selection goes under a new pivot at that point and keeps its place:\n{stem}Base → {stem}AnimPos → selection\n\nWithout a collider under the mouse, the point is on the ground (Y=0), or else 5 m along the view."),
-                            GUILayout.Height(ButtonHeightPrimary)))
-                    {
-                        BeginScenePickCreateEmptyReparent(go);
-                    }
-                }
-            }
 
-            if (s_HierarchyAwaitingScenePickReparent)
-            {
-                EditorGUILayout.Space(SpacingStackedHelpBox);
-                EditorGUILayout.HelpBox(
-                    "Pick mode: click in Scene to place AnimPos, or press Cancel / Esc to abort.",
-                    MessageType.Info);
+                return;
             }
 
             if (go == null)
             {
-                EditorGUILayout.Space(SpacingStackedHelpBox);
-                EditorGUILayout.HelpBox("Select a GameObject in the Hierarchy.", MessageType.Warning);
+                DrawStatus(MessageType.Warning, "Select an object in the Hierarchy");
+            }
+            else
+            {
+                DrawStatus(MessageType.None, "The object goes under a new pivot and keeps its place");
+            }
+
+            using (new EditorGUI.DisabledScope(go == null))
+            {
+                if (DrawMainButton(new GUIContent(
+                        "Pick pivot in Scene…",
+                        "Then left-click in the Scene view. Without a collider under the mouse, the point is on the ground (Y=0), or else 5 m along the view.")))
+                {
+                    BeginScenePickCreateEmptyReparent(go);
+                }
             }
         }
 
@@ -332,105 +337,107 @@ namespace AnimationHelper
 
         private void DrawHierarchyTab(GameObject go)
         {
-            if (go == null)
-            {
-                EditorGUILayout.HelpBox("Hierarchy'de bir GameObject seçin.", MessageType.Warning);
-                return;
-            }
-
-            var selectionList = Selection.gameObjects;
-            var renderers = GetTargetRenderers(selectionList, hierarchyIncludeChildren);
-            var canvases = GetTargetCanvases(selectionList, hierarchyIncludeChildren);
-            var totalCount = renderers.Count + canvases.Count;
-
-            string targetSummary;
-            if (selectionList != null && selectionList.Length > 1)
-            {
-                targetSummary = $"{selectionList.Length} nesne seçili ({totalCount} renderer/canvas)";
-            }
-            else
-            {
-                targetSummary = $"\"{go.name}\" {(hierarchyIncludeChildren ? "ve alt objeleri" : "")} ({totalCount} renderer/canvas)";
-            }
-
-            EditorGUILayout.LabelField("Hedef", targetSummary, EditorStyles.miniLabel);
-
-            if (totalCount > 0)
-            {
-                GetSortingStatus(renderers, canvases, out var currentLayer, out var currentOrder);
-                EditorGUILayout.LabelField("Mevcut Durum", $"Layer: {currentLayer} | Order: {currentOrder}", EditorStyles.miniLabel);
-            }
-            else
-            {
-                EditorGUILayout.HelpBox(
-                    $"Seçili nesnede{(hierarchyIncludeChildren ? " veya alt objelerinde" : "")} Renderer ya da Canvas bileşeni bulunamadı.",
-                    MessageType.Warning);
-            }
-
-            EditorGUILayout.Space(4f);
+            sortingRenderers = GetTargetRenderers(Selection.gameObjects, hierarchyIncludeChildren);
+            sortingCanvases = GetTargetCanvases(Selection.gameObjects, hierarchyIncludeChildren);
+            var hasTargets = sortingRenderers.Count + sortingCanvases.Count > 0;
 
             hierarchySortingLayerName = DrawSortingLayerPopup(
-                new GUIContent("Sorting Layer", "Uygulanacak Sorting Layer"),
+                new GUIContent("Sorting layer", "The layer to apply."),
                 hierarchySortingLayerName);
 
             using (new EditorGUILayout.HorizontalScope())
             {
                 hierarchySortingOrder = EditorGUILayout.IntField(
-                    new GUIContent("Order in Layer", "Uygulanacak Order in Layer"),
+                    new GUIContent("Order in layer", "The order to apply."),
                     hierarchySortingOrder);
 
-                using (new EditorGUI.DisabledScope(totalCount == 0))
+                using (new EditorGUI.DisabledScope(!hasTargets))
                 {
-                    if (GUILayout.Button("-1", GUILayout.Width(36), GUILayout.Height(ButtonHeightStandard)))
+                    var height = GUILayout.Height(EditorGUIUtility.singleLineHeight);
+                    if (GUILayout.Button(new GUIContent("-1", "Lowers the order of every target now."), GUILayout.Width(36f), height))
                     {
-                        ShiftSortingOrder(renderers, canvases, -1);
+                        ShiftSortingOrder(sortingRenderers, sortingCanvases, -1);
                     }
 
-                    if (GUILayout.Button("+1", GUILayout.Width(36), GUILayout.Height(ButtonHeightStandard)))
+                    if (GUILayout.Button(new GUIContent("+1", "Raises the order of every target now."), GUILayout.Width(36f), height))
                     {
-                        ShiftSortingOrder(renderers, canvases, +1);
+                        ShiftSortingOrder(sortingRenderers, sortingCanvases, +1);
                     }
                 }
             }
 
             hierarchyIncludeChildren = EditorGUILayout.Toggle(
-                new GUIContent("Alt objeleri dahil et", "Seçili nesnenin alt hiyerarşisindeki tüm Renderer ve Canvas'ları kapsar. Sıralamayı üst Canvas'tan alan iç Canvas'lar (Override Sorting kapalı) doğrudan seçilmedikçe atlanır."),
+                new GUIContent(
+                    "Include children",
+                    "Covers every Renderer and Canvas below the selection. A nested Canvas that takes its sorting from a parent Canvas (Override Sorting off) is skipped unless it is selected itself."),
                 hierarchyIncludeChildren);
 
-            EditorGUILayout.Space(SpacingSubsection);
+            EditorGUILayout.Space(GroupSpacing);
+            GetSortingStatus(sortingRenderers, sortingCanvases, out var currentLayer, out var currentOrder);
+            EditorGUILayout.LabelField("Now", hasTargets ? $"{currentLayer}, order {currentOrder}" : "–");
 
-            using (new EditorGUI.DisabledScope(totalCount == 0))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUILayout.HorizontalScope())
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(!hasTargets))
                 {
-                    if (GUILayout.Button("Sorting Layer'ı Uygula", GUILayout.Height(ButtonHeightPrimary)))
+                    if (DrawQuietButton(new GUIContent("Use the selection's values", "Fills in the layer and order of the selected object."))
+                        && TryGetTargetSortingInfo(go, out var sLayer, out var sOrder))
                     {
-                        ApplySortingLayerToTargets(renderers, canvases, hierarchySortingLayerName, false, 0, false);
-                    }
-
-                    if (GUILayout.Button("Layer ve Order'ı Uygula", GUILayout.Height(ButtonHeightPrimary)))
-                    {
-                        RequestApplySortingOrder(renderers, canvases, hierarchySortingLayerName, hierarchySortingOrder);
+                        hierarchySortingLayerName = sLayer;
+                        hierarchySortingOrder = sOrder;
+                        GUI.FocusControl(null);
                     }
                 }
+            }
+        }
 
-                EditorGUILayout.Space(4f);
-
-                using (new EditorGUILayout.HorizontalScope())
+        private void DrawHierarchyFooter(GameObject go)
+        {
+            var renderers = sortingRenderers;
+            var canvases = sortingCanvases;
+            var count = renderers.Count + canvases.Count;
+            if (go == null)
+            {
+                DrawStatus(MessageType.Warning, "Select an object in the Hierarchy");
+            }
+            else if (count == 0)
+            {
+                DrawStatus(MessageType.Warning, "No Renderer or Canvas on the selection");
+            }
+            else
+            {
+                var selected = Selection.gameObjects.Length > 1 ? $"{Selection.gameObjects.Length} objects" : go.name;
+                var found = new List<string>();
+                if (renderers.Count > 0)
                 {
-                    if (GUILayout.Button("Sadece Order'ı Uygula", GUILayout.Height(ButtonHeightStandard)))
-                    {
-                        RequestApplySortingOrder(renderers, canvases, null, hierarchySortingOrder);
-                    }
+                    found.Add(Count(renderers.Count, "renderer"));
+                }
 
-                    if (GUILayout.Button("Seçiliden Al", GUILayout.Height(ButtonHeightStandard)))
-                    {
-                        if (TryGetTargetSortingInfo(go, out var sLayer, out var sOrder))
-                        {
-                            hierarchySortingLayerName = sLayer;
-                            hierarchySortingOrder = sOrder;
-                        }
-                    }
+                if (canvases.Count > 0)
+                {
+                    found.Add(Count(canvases.Count, "canvas", "canvases"));
+                }
+
+                DrawStatus(MessageType.None, $"{selected}: {string.Join(", ", found)}");
+            }
+
+            using (new EditorGUI.DisabledScope(count == 0))
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (DrawFooterButton(new GUIContent("Layer only", "Applies the sorting layer and keeps each order."), 76f))
+                {
+                    ApplySortingLayerToTargets(renderers, canvases, hierarchySortingLayerName, false, 0, false);
+                }
+
+                if (DrawFooterButton(new GUIContent("Order only", "Applies the order and keeps each sorting layer."), 76f))
+                {
+                    RequestApplySortingOrder(renderers, canvases, null, hierarchySortingOrder);
+                }
+
+                if (DrawMainButton(new GUIContent("Apply both", "Applies the sorting layer and the order.")))
+                {
+                    RequestApplySortingOrder(renderers, canvases, hierarchySortingLayerName, hierarchySortingOrder);
                 }
             }
         }
@@ -546,13 +553,13 @@ namespace AnimationHelper
                 if (TryGetSortingOrderRange(renderers, canvases, out var min, out var max) && min != max)
                 {
                     var choice = EditorUtility.DisplayDialogComplex(
-                        "Order değerleri farklı",
-                        $"Hedefteki {renderers.Count + canvases.Count} renderer/canvas'ın order değerleri farklı ({min} ile {max} arası).\n\n" +
-                        $"Sırayı koru: en düşük order {order} olur, diğerleri aynı farkla kayar.\n" +
-                        $"Hepsini eşitle: tümü {order} olur, parçaların çizim sırası bozulabilir.",
-                        "Sırayı koru",
-                        "Vazgeç",
-                        "Hepsini eşitle");
+                        "The orders differ",
+                        $"The {renderers.Count + canvases.Count} targets have different orders, from {min} to {max}.\n\n" +
+                        $"Keep differences: the lowest becomes {order} and the others move by the same amount.\n" +
+                        $"Make all equal: every order becomes {order}, which can change what is drawn in front.",
+                        "Keep differences",
+                        "Cancel",
+                        "Make all equal");
                     if (choice == 1)
                     {
                         return;

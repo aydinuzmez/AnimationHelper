@@ -21,6 +21,8 @@ namespace AnimationHelper
             public Transform Target;
             public bool Selected;
             public bool Ambiguous;
+            /// <summary>The user opened the object field to choose another target.</summary>
+            public bool EditTarget;
             public readonly List<AnimationClip> Clips = new List<AnimationClip>();
             public readonly List<AnimationClip> ReadOnlyClips = new List<AnimationClip>();
             public readonly HashSet<Type> ComponentTypes = new HashSet<Type>();
@@ -32,62 +34,117 @@ namespace AnimationHelper
 
         private readonly List<BrokenClipPath> brokenClipPaths = new List<BrokenClipPath>();
         private string brokenPathsMessage = string.Empty;
+        private string brokenPathsDetails = string.Empty;
         private MessageType brokenPathsMessageType = MessageType.None;
 
         private void DrawBrokenPathsTab(GameObject go)
         {
-            using (new EditorGUI.DisabledScope(go == null))
+            // Errors list what went wrong for each clip, which does not fit in the status line.
+            if (brokenPathsMessageType == MessageType.Error)
             {
-                if (GUILayout.Button(
-                        new GUIContent(
-                            "Find broken paths",
-                            "Finds curves in the selected object's clips that point to an object that was moved or renamed. Check the suggested objects, then fix the ticked rows."),
-                        GUILayout.Height(ButtonHeightPrimary)))
+                DrawNote(brokenPathsDetails, ErrorTextColor);
+            }
+
+            if (brokenClipPaths.Count == 0)
+            {
+                DrawClipOverview(go);
+                return;
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                DrawTickAllToggle();
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(go == null))
                 {
-                    // Outside OnGUI: the progress bar would break the current layout pass.
-                    EditorApplication.delayCall += () =>
+                    if (DrawQuietButton(new GUIContent("Scan again", "Looks at the object that is selected now.")))
                     {
-                        if (go != null)
-                        {
-                            ScanBrokenClipPaths(go);
-                        }
-                    };
+                        RequestBrokenPathScan(go);
+                    }
                 }
             }
 
-            if (!string.IsNullOrEmpty(brokenPathsMessage))
-            {
-                EditorGUILayout.Space(SpacingStackedHelpBox);
-                EditorGUILayout.HelpBox(brokenPathsMessage, brokenPathsMessageType);
-            }
-
-            var selectedCount = 0;
             foreach (var issue in brokenClipPaths)
             {
                 DrawBrokenClipPathRow(issue);
-                if (CanFixBrokenPath(issue) && issue.Selected)
-                {
-                    selectedCount++;
-                }
             }
+        }
 
-            if (brokenClipPaths.Count > 0)
+        /// <summary>Ticks only rows that are safe to fix; a doubtful one has to be ticked by hand.</summary>
+        private void DrawTickAllToggle()
+        {
+            var safe = brokenClipPaths.FindAll(IsSafeToFix);
+            var ticked = safe.FindAll(issue => issue.Selected).Count;
+            using (new EditorGUI.DisabledScope(safe.Count == 0))
             {
-                EditorGUILayout.Space(SpacingSubsection);
-                using (new EditorGUI.DisabledScope(selectedCount == 0))
+                EditorGUI.showMixedValue = ticked > 0 && ticked < safe.Count;
+                EditorGUI.BeginChangeCheck();
+                var all = EditorGUILayout.ToggleLeft(
+                    new GUIContent("All", "Ticks every row without a warning."),
+                    safe.Count > 0 && ticked == safe.Count,
+                    GUILayout.Width(60f));
+                EditorGUI.showMixedValue = false;
+                if (EditorGUI.EndChangeCheck())
                 {
-                    if (GUILayout.Button($"Fix ticked paths ({selectedCount})", GUILayout.Height(ButtonHeightPrimary)))
-                    {
-                        EditorApplication.delayCall += FixSelectedBrokenPaths;
-                    }
+                    safe.ForEach(issue => issue.Selected = all);
                 }
             }
         }
 
-        private static void DrawBrokenClipPathRow(BrokenClipPath issue)
+        private void DrawBrokenPathsFooter(GameObject go)
         {
-            EditorGUILayout.Space(SpacingStackedHelpBox);
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            if (brokenClipPaths.Count > 0)
+            {
+                var ticked = brokenClipPaths.FindAll(issue => issue.Selected && CanFixBrokenPath(issue)).Count;
+                DrawStatus(MessageType.None, $"{brokenClipPaths.Count} broken, {ticked} ticked", brokenPathsDetails);
+                using (new EditorGUI.DisabledScope(ticked == 0))
+                {
+                    if (DrawMainButton(new GUIContent(ticked == 1 ? "Fix 1 path" : $"Fix {ticked} paths", "Changes only paths, never keys. Asks first.")))
+                    {
+                        EditorApplication.delayCall += FixSelectedBrokenPaths;
+                    }
+                }
+
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(brokenPathsMessage))
+            {
+                DrawStatus(brokenPathsMessageType, brokenPathsMessage, brokenPathsDetails);
+            }
+            else
+            {
+                DrawClipOverviewStatus(go);
+            }
+
+            using (new EditorGUI.DisabledScope(go == null || overviewBrokenPaths == 0))
+            {
+                if (DrawMainButton(new GUIContent(
+                        "Find broken paths",
+                        "Finds curves in the selected object's clips that point to an object that was moved or renamed.")))
+                {
+                    RequestBrokenPathScan(go);
+                }
+            }
+        }
+
+        private void RequestBrokenPathScan(GameObject go)
+        {
+            // Outside OnGUI: the progress bar would break the current layout pass.
+            EditorApplication.delayCall += () =>
+            {
+                if (go != null)
+                {
+                    ScanBrokenClipPaths(go);
+                }
+            };
+        }
+
+        private void DrawBrokenClipPathRow(BrokenClipPath issue)
+        {
+            EditorGUILayout.Space(SpacingTight);
+            EditorGUI.DrawRect(GUILayoutUtility.GetRect(0f, 1f, GUILayout.ExpandWidth(true)), LineColor);
+            EditorGUILayout.Space(SpacingTight);
 
             var canFix = CanFixBrokenPath(issue);
             using (new EditorGUILayout.HorizontalScope())
@@ -97,89 +154,129 @@ namespace AnimationHelper
                     issue.Selected = EditorGUILayout.Toggle(issue.Selected && canFix, GUILayout.Width(18f));
                 }
 
-                // MinWidth(0) lets a long path shrink instead of widening the whole window content.
-                GUILayout.Label(
-                    new GUIContent(issue.MissingPath, issue.MissingPath),
-                    EditorStyles.wordWrappedLabel,
-                    GUILayout.MinWidth(0f));
+                using (new EditorGUILayout.VerticalScope())
+                {
+                    DrawBrokenClipPathSummary(issue, canFix);
+                    if (issue.EditTarget || !canFix || issue.Ambiguous)
+                    {
+                        DrawBrokenClipPathTarget(issue);
+                    }
+
+                    DrawBrokenClipPathNotes(issue);
+                }
             }
+        }
 
-            GUILayout.Label(
-                $"Animation root: {(issue.Root != null ? issue.Root.name : "missing, scan again")}",
-                EditorStyles.wordWrappedMiniLabel,
-                GUILayout.MinWidth(0f));
-
-            var clipNames = JoinClipNames(issue.Clips);
-            if (clipNames.Length > 0)
+        private void DrawBrokenClipPathSummary(BrokenClipPath issue, bool canFix)
+        {
+            var clips = JoinClipNames(issue.Clips.Count > 0 ? issue.Clips : issue.ReadOnlyClips);
+            var root = issue.Root != null ? issue.Root.name : "missing, scan again";
+            using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label($"Clips: {clipNames}", EditorStyles.wordWrappedMiniLabel, GUILayout.MinWidth(0f));
+                var nameRect = GUILayoutUtility.GetRect(0f, EditorGUIUtility.singleLineHeight, GUILayout.ExpandWidth(true));
+                GUI.Label(nameRect, new GUIContent(clips, $"Clips: {clips}\nAnimation root: {root}"), QuietPathStyle);
+                if (canFix && !issue.Ambiguous && DrawQuietButton(new GUIContent(issue.EditTarget ? "Done" : "Change", "Choose another object for these curves.")))
+                {
+                    issue.EditTarget = !issue.EditTarget;
+                    // The object field changes the layout.
+                    GUIUtility.ExitGUI();
+                }
             }
 
+            var newPath = canFix ? AnimationUtility.CalculateTransformPath(issue.Target, issue.Root) : null;
+            var line = GUILayoutUtility.GetRect(0f, 16f, GUILayout.ExpandWidth(true));
+            var tooltip = $"{issue.MissingPath}\n→ {newPath ?? "?"}";
+            var arrowWidth = QuietTextStyle.CalcSize(new GUIContent(" → ")).x;
+            var half = (line.width - arrowWidth) * 0.5f;
+            var oldText = ShortenToWidth(issue.MissingPath, newPath == null ? line.width : half);
+            var oldRect = new Rect(line.x, line.y, QuietTextStyle.CalcSize(new GUIContent(oldText)).x, line.height);
+            DrawText(oldRect, new GUIContent(oldText, tooltip), QuietTextStyle, QuietTextColor);
+            if (newPath != null)
+            {
+                DrawText(new Rect(oldRect.xMax, line.y, arrowWidth, line.height), new GUIContent(" → "), QuietTextStyle, QuietTextColor);
+                var newRect = new Rect(oldRect.xMax + arrowWidth, line.y, line.xMax - oldRect.xMax - arrowWidth, line.height);
+                DrawText(newRect, new GUIContent(ShortenToWidth(newPath, newRect.width), tooltip), QuietTextStyle, StrongTextColor);
+            }
+        }
+
+        /// <summary>Cuts out the middle: the start and the end tell two paths apart.</summary>
+        private static string ShortenToWidth(string text, float width)
+        {
+            if (width <= 1f || QuietTextStyle.CalcSize(new GUIContent(text)).x <= width)
+            {
+                return text;
+            }
+
+            for (var length = text.Length - 1; length > 2; length--)
+            {
+                var end = (length + 1) * 2 / 3;
+                var shortened = text[..(length - end)] + "…" + text[^end..];
+                if (QuietTextStyle.CalcSize(new GUIContent(shortened)).x <= width)
+                {
+                    return shortened;
+                }
+            }
+
+            return "…";
+        }
+
+        private static void DrawBrokenClipPathTarget(BrokenClipPath issue)
+        {
             EditorGUI.BeginChangeCheck();
-            var target = (Transform)EditorGUILayout.ObjectField(
-                new GUIContent("Should point to", "Object under the same animation root that these curves should animate."),
-                issue.Target,
-                typeof(Transform),
-                true);
+            var target = (Transform)EditorGUILayout.ObjectField(issue.Target, typeof(Transform), true, GUILayout.MinWidth(0f));
             if (EditorGUI.EndChangeCheck())
             {
                 issue.Target = target;
                 issue.Ambiguous = false;
+                issue.EditTarget = true;
                 issue.Selected = CanFixBrokenPath(issue) && issue.WouldBreak.Count == 0;
             }
-
-            if (issue.Target != null && issue.Root != null)
-            {
-                GUILayout.Label(
-                    IsTransformUnderMotionRoot(issue.Target, issue.Root)
-                        ? $"New path: {AnimationUtility.CalculateTransformPath(issue.Target, issue.Root)}"
-                        : $"This object is not under \"{issue.Root.name}\".",
-                    EditorStyles.wordWrappedMiniLabel,
-                    GUILayout.MinWidth(0f));
-            }
-
-            DrawBrokenClipPathNotes(issue);
-            EditorGUILayout.EndVertical();
         }
 
         private static void DrawBrokenClipPathNotes(BrokenClipPath issue)
         {
             if (issue.ReadOnlyClips.Count > 0)
             {
-                EditorGUILayout.HelpBox(
-                    $"Read-only, cannot be fixed here (imported from a model): {JoinClipNames(issue.ReadOnlyClips)}",
-                    MessageType.Info);
+                DrawNote($"Read-only, cannot be fixed here (imported from a model): {JoinClipNames(issue.ReadOnlyClips)}", QuietTextColor);
             }
 
             if (issue.Target == null)
             {
-                EditorGUILayout.HelpBox(
-                    "No object with this name was found. Drag the right one in, or leave it if this object is not meant to have it.",
-                    MessageType.Info);
+                DrawNote("No object with this name. Choose the right one, or leave it if this object is not meant to have it.", WarningTextColor);
+            }
+            else if (issue.Root != null && !IsTransformUnderMotionRoot(issue.Target, issue.Root))
+            {
+                DrawNote($"This object is not under \"{issue.Root.name}\".", WarningTextColor);
             }
             else if (issue.Ambiguous)
             {
-                EditorGUILayout.HelpBox("Several objects have this name. Check the suggestion before ticking it.", MessageType.Warning);
+                DrawNote("Several objects have this name. Check this one before ticking it.", WarningTextColor);
             }
 
             var missingComponents = GetMissingComponentNames(issue);
             if (missingComponents.Length > 0)
             {
-                EditorGUILayout.HelpBox(
-                    $"The object has no {missingComponents}, so those curves will still do nothing.",
-                    MessageType.Warning);
+                DrawNote($"The object has no {missingComponents}, so those curves will still do nothing.", WarningTextColor);
             }
 
             if (issue.WouldBreak.Count > 0)
             {
-                EditorGUILayout.HelpBox(
+                DrawNote(
                     $"The old path still works in: {string.Join(", ", issue.WouldBreak)}. Fixing it here breaks the animation there.",
-                    MessageType.Error);
+                    ErrorTextColor);
             }
             else if (issue.OtherUsers.Count > 0)
             {
-                EditorGUILayout.HelpBox($"Clips also used by: {string.Join(", ", issue.OtherUsers)}.", MessageType.Info);
+                DrawNote($"Clips also used by: {string.Join(", ", issue.OtherUsers)}.", QuietTextColor);
             }
+        }
+
+        private static bool IsSafeToFix(BrokenClipPath issue)
+        {
+            return CanFixBrokenPath(issue)
+                && !issue.Ambiguous
+                && issue.WouldBreak.Count == 0
+                && GetMissingComponentNames(issue).Length == 0;
         }
 
         private static bool CanFixBrokenPath(BrokenClipPath issue)
@@ -233,15 +330,13 @@ namespace AnimationHelper
 
         private void ScanBrokenClipPaths(GameObject go)
         {
-            brokenClipPaths.Clear();
-            brokenPathsMessage = string.Empty;
+            ClearBrokenPaths();
 
             var roots = FindAnimationRoots(go);
             if (roots.Count == 0)
             {
-                brokenPathsMessageType = MessageType.Warning;
-                brokenPathsMessage = $"No Animation or Animator found on \"{go.name}\", its parents or its children.";
-                Repaint();
+                // The overview says what is missing.
+                RefreshClipOverview();
                 return;
             }
 
@@ -264,17 +359,11 @@ namespace AnimationHelper
 
             foreach (var issue in brokenClipPaths)
             {
-                issue.Selected = CanFixBrokenPath(issue)
-                    && !issue.Ambiguous
-                    && issue.WouldBreak.Count == 0
-                    && GetMissingComponentNames(issue).Length == 0;
+                issue.Selected = IsSafeToFix(issue);
             }
 
-            brokenPathsMessageType = brokenClipPaths.Count > 0 ? MessageType.Warning : MessageType.Info;
-            brokenPathsMessage = brokenClipPaths.Count > 0
-                ? $"{brokenClipPaths.Count} broken path(s) in {clipCount} clip(s) of \"{go.name}\"."
-                : $"No broken paths in {clipCount} clip(s) of \"{go.name}\".";
-            Repaint();
+            brokenPathsDetails = $"{brokenClipPaths.Count} broken path(s) in {clipCount} clip(s) of \"{go.name}\".";
+            RefreshClipOverview();
         }
 
         /// <summary>
@@ -334,9 +423,7 @@ namespace AnimationHelper
         private int CollectBrokenPaths(Transform root)
         {
             var issuesByPath = new Dictionary<string, BrokenClipPath>(StringComparer.Ordinal);
-            var clips = new HashSet<AnimationClip>(AnimationUtility.GetAnimationClips(root.gameObject));
-            clips.RemoveWhere(c => c == null);
-
+            var clips = GetClips(root);
             foreach (var clip in clips)
             {
                 var readOnly = (clip.hideFlags & HideFlags.NotEditable) != 0;
@@ -364,6 +451,13 @@ namespace AnimationHelper
             }
 
             return clips.Count;
+        }
+
+        private static HashSet<AnimationClip> GetClips(Transform root)
+        {
+            var clips = new HashSet<AnimationClip>(AnimationUtility.GetAnimationClips(root.gameObject));
+            clips.RemoveWhere(c => c == null);
+            return clips;
         }
 
         private static List<EditorCurveBinding> GetAllBindings(AnimationClip clip)
@@ -645,21 +739,25 @@ namespace AnimationHelper
 
             // The rows are out of date now; the user scans again to see what is left.
             brokenClipPaths.Clear();
-            brokenPathsMessageType = skipped > 0 ? MessageType.Warning : MessageType.Info;
-            brokenPathsMessage = $"Fixed {moved} path(s); keys are unchanged. Save the project to keep it.";
+            brokenPathsMessageType = skipped > 0 ? MessageType.Warning : MessageType.None;
+            brokenPathsMessage = skipped > 0
+                ? $"Fixed {Count(moved, "path")}, left {skipped} alone"
+                : $"Fixed {Count(pathCount, "path")}. Save the project to keep it";
+            brokenPathsDetails = $"Changed {moved} path(s) in {remapByClip.Count} clip(s); keys are unchanged. Save the project to keep it.";
             if (skipped > 0)
             {
-                brokenPathsMessage +=
+                brokenPathsDetails +=
                     $" {skipped} path(s) were left alone because the clip already animates that property on the new object.";
             }
 
             if (errors.Count > 0)
             {
                 brokenPathsMessageType = MessageType.Error;
-                brokenPathsMessage += "\n" + string.Join("\n", errors);
+                brokenPathsMessage = $"{Count(errors.Count, "clip")} could not be fixed";
+                brokenPathsDetails += "\n" + string.Join("\n", errors);
             }
 
-            Repaint();
+            RefreshClipOverview();
         }
     }
 }

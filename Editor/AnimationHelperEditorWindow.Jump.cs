@@ -9,28 +9,27 @@ namespace AnimationHelper
     {
         private void DrawJumpSettings()
         {
-            jumpHeight = EditorGUILayout.Slider("Height (local Y)", jumpHeight, 0.05f, 2f);
+            jumpHeight = EditorGUILayout.Slider(new GUIContent("Height", "In local units, up along the object's Y."), jumpHeight, 0.05f, 2f);
             duration = EditorGUILayout.Slider("Duration (s)", duration, 0.1f, 2f);
             bounceCount = EditorGUILayout.IntSlider(
-                new GUIContent("Bounce count", "0 = main sine jump only. 1+ = small sequential bounces after landing (near ground)."),
+                new GUIContent("Bounces", "Small bounces after landing. 0 = none."),
                 bounceCount,
                 0,
                 8);
             bounceStrength = EditorGUILayout.Slider(
-                new GUIContent("Bounce strength", "Extra bounce amplitude (after normalized peak)."),
+                new GUIContent("Bounce strength", "How high the bounces go."),
                 bounceStrength,
                 0f,
                 1f);
 
-            EditorGUILayout.Space(SpacingJumpSubsection);
-            EditorGUILayout.LabelField("Squash & stretch", EditorStyles.boldLabel);
+            EditorGUILayout.Space(GroupSpacing);
             squashAmount = EditorGUILayout.Slider(
-                new GUIContent("Squash", "Y-axis squeeze / wider XZ-style keys. 0 = off, 1 = full YAML-style, 2 = double deviation."),
+                new GUIContent("Squash", "How flat and wide it gets on the ground. 0 = none."),
                 squashAmount,
                 0f,
                 2f);
             stretchAmount = EditorGUILayout.Slider(
-                new GUIContent("Stretch", "Stretch on Y / narrower XZ-style keys. 0 = off, 1 = full YAML-style."),
+                new GUIContent("Stretch", "How tall and narrow it gets in the air. 0 = none."),
                 stretchAmount,
                 0f,
                 2f);

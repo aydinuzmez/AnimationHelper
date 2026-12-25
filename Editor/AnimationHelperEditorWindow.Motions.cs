@@ -194,7 +194,7 @@ namespace AnimationHelper
         private void DrawRepeatSettings()
         {
             var index = (int)motion;
-            EditorGUILayout.Space(SpacingJumpSubsection);
+            EditorGUILayout.Space(GroupSpacing);
             if (CanLoop)
             {
                 motionLoops[index] = EditorGUILayout.IntSlider(
@@ -222,13 +222,6 @@ namespace AnimationHelper
                 motionDelays[index],
                 0f,
                 2f);
-
-            var count = GetMotionTargets(out _).Count;
-            EditorGUILayout.LabelField(
-                count > 1
-                    ? $"{count} objects selected; they start from left to right."
-                    : "Select several objects to play them one after another.",
-                EditorStyles.wordWrappedMiniLabel);
         }
 
         private void DrawAnimationTab()
@@ -239,9 +232,9 @@ namespace AnimationHelper
                 Undo.RecordObject(this, $"Change {MotionName} settings");
             }
 
-            motion = (MotionKind)EditorGUILayout.Popup("Motion", (int)motion, MotionNames);
+            motion = (MotionKind)DrawChoices((int)motion, MotionNames, 5);
 
-            EditorGUILayout.Space(SpacingJumpSubsection);
+            EditorGUILayout.Space(GroupSpacing);
 
             switch (motion)
             {
@@ -288,42 +281,71 @@ namespace AnimationHelper
 
             DrawRepeatSettings();
 
-            EditorGUILayout.Space(SpacingSubsection);
+            EditorGUILayout.Space(SpacingTight);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (DrawQuietButton(new GUIContent("Reset", $"Puts the {MotionName} settings back to their defaults.")))
+                {
+                    ResetMotion();
+                }
+            }
+        }
+
+        private void DrawAnimationFooter()
+        {
+            DrawAnimationStatus();
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(!s_Animating && Selection.activeTransform == null))
                 {
                     var label = s_Animating
-                        ? new GUIContent("Stop", "Puts the object back as it was.")
+                        ? new GUIContent("Stop", "Puts the objects back as they were.")
                         : new GUIContent("Preview", "Loops until stopped. Settings can be changed while it plays.");
-                    if (GUILayout.Button(label, GUILayout.Height(ButtonHeightPrimary)))
+                    if (DrawFooterButton(label, 100f))
                     {
-                        // Starting and stopping change the layout, so they must not happen during this GUI event.
+                        // Starting and stopping move objects, so they must not happen during this GUI event.
                         EditorApplication.delayCall += TogglePreview;
                     }
                 }
 
                 using (new EditorGUI.DisabledScope(Selection.activeTransform == null))
                 {
-                    if (GUILayout.Button(
-                        new GUIContent("Copy", "Stops the preview. Then press Ctrl/Cmd+V in the Animation window."),
-                        GUILayout.Height(ButtonHeightPrimary)))
+                    if (DrawMainButton(new GUIContent("Copy", "Stops the preview. Then press Ctrl/Cmd+V in the Animation window.")))
                     {
-                        // The message changes the layout, so it must not appear during this GUI event.
                         EditorApplication.delayCall += CopyMotion;
                     }
                 }
+            }
+        }
 
-                if (GUILayout.Button("Reset", GUILayout.Height(ButtonHeightPrimary)))
-                {
-                    ResetMotion();
-                }
+        private void DrawAnimationStatus()
+        {
+            if (s_Animating)
+            {
+                DrawStatus(
+                    MessageType.None,
+                    s_PreviewPaused
+                        ? "Preview waits while you use the Animation window"
+                        : $"Previewing {Count(s_PreviewTargets.Count, "object")}");
+                return;
+            }
+
+            var targets = GetMotionTargets(out var leftOut);
+            if (targets.Count == 0)
+            {
+                DrawStatus(MessageType.Warning, "Select an object in the scene");
+                return;
             }
 
             if (!string.IsNullOrEmpty(motionMessage))
             {
-                EditorGUILayout.HelpBox(motionMessage, motionMessageType);
+                DrawStatus(motionMessageType, motionMessage, motionDetails);
+                return;
             }
+
+            var text = targets.Count == 1 ? targets[0].name : $"{targets.Count} objects, from left to right";
+            DrawStatus(MessageType.None, leftOut > 0 ? $"{text} ({leftOut} left out: other root)" : text);
         }
 
         private static Vector3 Evaluate(AnimationCurve[] axisCurves, float time)
@@ -381,7 +403,7 @@ namespace AnimationHelper
             if (!AnimationWindowKeyClipboard.HoldsOurKeys)
             {
                 EditorApplication.update -= FollowSelectionWithCopiedMotion;
-                SetMotionMessage(MessageType.None, string.Empty);
+                SetMotionMessage(MessageType.None, string.Empty, string.Empty);
                 return;
             }
 
@@ -461,6 +483,7 @@ namespace AnimationHelper
             {
                 SetMotionMessage(
                     MessageType.Warning,
+                    "No Animation or Animator on this object",
                     $"\"{targets[0].name}\" has no Animation or Animator on it or above it, so there is no clip to paste into.");
                 return false;
             }
@@ -471,6 +494,7 @@ namespace AnimationHelper
                 {
                     SetMotionMessage(
                         MessageType.Warning,
+                        "Jump does not work on UI objects",
                         $"Jump does not support UI objects (Rect Transform) such as \"{target.name}\": it moves Transform position.");
                     return false;
                 }
@@ -479,6 +503,7 @@ namespace AnimationHelper
                 {
                     SetMotionMessage(
                         MessageType.Warning,
+                        $"{target.name} has scale 0 at this frame",
                         $"\"{target.name}\" has scale 0 at this frame, so its normal size is unknown. " +
                         "Turn off Preview in the Animation window, or go to a frame where the object is visible.");
                     return false;
@@ -517,7 +542,7 @@ namespace AnimationHelper
 
             if (!AnimationWindowKeyClipboard.TryCopy(curves, frameRate, deselectRows, out var error))
             {
-                SetMotionMessage(MessageType.Error, $"Copying to the Animation window is not supported in this Unity version. {error}");
+                SetMotionMessage(MessageType.Error, "Copying does not work in this Unity version", $"Copying to the Animation window is not supported in this Unity version. {error}");
                 return false;
             }
 
@@ -543,7 +568,12 @@ namespace AnimationHelper
                 message += $"\nAt the current frame the motion lands on {existing} existing key(s). They stay and mix with it.";
             }
 
-            SetMotionMessage(existing > 0 ? MessageType.Warning : MessageType.Info, message);
+            var summary = existing > 0
+                ? $"Copied. Will mix with {Count(existing, "old key")} at this frame"
+                : targets.Count == 1
+                    ? "Copied. Paste in the Animation window"
+                    : $"Copied for {targets.Count} objects. Paste in the Animation window";
+            SetMotionMessage(existing > 0 ? MessageType.Warning : MessageType.None, summary, message);
             return true;
         }
 
@@ -561,8 +591,9 @@ namespace AnimationHelper
                 : $"{targets.Count} objects: {names}{(targets.Count > maxNames ? "…" : string.Empty)}";
         }
 
-        private void SetMotionMessage(MessageType type, string message)
+        private void SetMotionMessage(MessageType type, string message, string details)
         {
+            motionDetails = details;
             motionMessageType = type;
             motionMessage = message;
             Repaint();
