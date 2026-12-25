@@ -18,6 +18,8 @@ namespace AnimationHelper
             /// <summary>-1 = normal layer; lsct: 1 = open folder, 2 = closed folder, 3 = bounding section divider (group end).</summary>
             public int SectionDividerType = -1;
             public bool IsPassThroughGroup;
+            /// <summary>Eye icon is off in Photoshop. For a group this is on its opening record (lsct 1 or 2).</summary>
+            public bool IsHidden;
             public int Top;
             public int Left;
             public int Bottom;
@@ -268,10 +270,11 @@ namespace AnimationHelper
 
                 var blendSig = br.ReadBytes(4);
                 var blendKey = br.ReadBytes(4);
-                br.ReadByte();
-                br.ReadByte();
-                br.ReadByte();
-                br.ReadByte();
+                br.ReadByte(); // opacity
+                br.ReadByte(); // clipping
+                var flags = br.ReadByte();
+                br.ReadByte(); // filler
+                rec.IsHidden = (flags & 0x02) != 0;
 
                 var extraLen = ReadUInt32BE(br);
                 var extraStart = br.BaseStream.Position;
@@ -470,6 +473,7 @@ namespace AnimationHelper
                     {
                         Name = PsdEditorNaming.UniqueHierarchyName(baseName, seenNames),
                         IsGroup = true,
+                        IsHidden = layer.IsHidden,
                         LayerBoundsLeft = layer.Left,
                         LayerBoundsTop = layer.Top,
                         LayerBoundsRight = layer.Right,
@@ -503,6 +507,7 @@ namespace AnimationHelper
                     Name = PsdEditorNaming.UniqueHierarchyName(trimmed, seenNames),
                     SourceLayerName = trimmed,
                     IsGroup = false,
+                    IsHidden = layer.IsHidden,
                     SourceBottomToTopLayerIndex = bti,
                     LayerBoundsLeft = layer.Left,
                     LayerBoundsTop = layer.Top,
@@ -552,6 +557,8 @@ namespace AnimationHelper
         public int LayerWidth;
         public int LayerHeight;
         public bool IsGroup;
+        /// <summary>Hidden in Photoshop; a hidden group does not mark its children.</summary>
+        public bool IsHidden;
         public readonly List<PsdTreeNode> Children = new List<PsdTreeNode>();
     }
 }

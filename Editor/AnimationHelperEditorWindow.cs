@@ -1,4 +1,5 @@
 #if UNITY_EDITOR
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -88,6 +89,10 @@ namespace AnimationHelper
         /// <summary>Unity GlobalObjectId.ToString() — InstanceID may change after script reload; identifies scene object persistently.</summary>
         private string reparentTargetGlobalId = string.Empty;
         private string reparentMotionRootGlobalId = string.Empty;
+        /// <summary>Clips already moved to the new path with the current saved path.</summary>
+        private List<AnimationClip> reparentUpdatedClips = new List<AnimationClip>();
+        private string reparentResultMessage = string.Empty;
+        private MessageType reparentResultType = MessageType.None;
 
         /// <summary>Scene pick mode: create (selectionName)AnimPos at click, then (selectionName)Base wrapper.</summary>
         private static bool s_HierarchyAwaitingScenePickReparent;

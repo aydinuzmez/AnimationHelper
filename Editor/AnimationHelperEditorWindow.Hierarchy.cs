@@ -41,7 +41,8 @@ namespace AnimationHelper
 
             DrawSectionTitle("Hierarchy → clip path");
             EditorGUILayout.HelpBox(
-                "A target clip must be selected. «1» saves the current path; then you can move, rename, or reparent the same object in the Hierarchy (all change the path). «2» writes matching paths in the clip to the new location.",
+                "A target clip must be selected. «1» saves the current path; then you can move, rename, or reparent the same object in the Hierarchy (all change the path). «2» writes matching paths in the clip to the new location.\n\n" +
+                "More than one clip (Idle, Win…)? Pick the next clip above and press «2» again; the saved path stays until you clear it.",
                 MessageType.Info);
 
             EditorGUILayout.Space(SpacingSubsection);
@@ -76,6 +77,20 @@ namespace AnimationHelper
                 {
                     ApplyClipPathsAfterManualReparent(go);
                 }
+            }
+
+            using (new EditorGUI.DisabledScope(!hasBaseline))
+            {
+                if (GUILayout.Button("Clear saved path", GUILayout.Height(ButtonHeightStandard)))
+                {
+                    ClearReparentBaseline();
+                }
+            }
+
+            if (!string.IsNullOrEmpty(reparentResultMessage))
+            {
+                EditorGUILayout.Space(SpacingStackedHelpBox);
+                EditorGUILayout.HelpBox(reparentResultMessage, reparentResultType);
             }
 
             EditorGUILayout.EndVertical();
@@ -382,6 +397,7 @@ namespace AnimationHelper
                 return;
             }
 
+            ClearReparentBaseline();
             reparentBaselinePath = AnimationUtility.CalculateTransformPath(go.transform, motionRoot);
             reparentTargetInstanceId = go.transform.GetInstanceID();
             reparentMotionRootInstanceId = motionRoot.GetInstanceID();
@@ -434,12 +450,47 @@ namespace AnimationHelper
                 return;
             }
 
+            // When the new path starts with the old one, a second pass would match its own result and nest the path again.
+            if (reparentUpdatedClips.Contains(targetClip)
+                && newPath.StartsWith(reparentBaselinePath + "/", StringComparison.Ordinal)
+                && !EditorUtility.DisplayDialog(
+                    "Animation Helper",
+                    $"\"{targetClip.name}\" was already updated with this saved path. Continue only if you undid that update.",
+                    "Update again",
+                    "Cancel"))
+            {
+                return;
+            }
+
             Undo.IncrementCurrentGroup();
             Undo.RegisterCompleteObjectUndo(targetClip, "Hierarchy clip path update");
-            ReplaceAnimationClipHierarchyPaths(targetClip, reparentBaselinePath, newPath);
-            EditorUtility.SetDirty(targetClip);
+            var movedCurves = ReplaceAnimationClipHierarchyPaths(targetClip, reparentBaselinePath, newPath);
             Undo.SetCurrentGroupName("Hierarchy → clip path");
 
+            if (movedCurves == 0)
+            {
+                reparentResultType = MessageType.Warning;
+                reparentResultMessage =
+                    $"No curves in \"{targetClip.name}\" use the saved path \"{reparentBaselinePath}\". The clip was not changed.";
+                return;
+            }
+
+            EditorUtility.SetDirty(targetClip);
+            if (!reparentUpdatedClips.Contains(targetClip))
+            {
+                reparentUpdatedClips.Add(targetClip);
+            }
+
+            reparentResultType = MessageType.Info;
+            reparentResultMessage =
+                $"Updated {movedCurves} curve(s) in \"{targetClip.name}\": \"{reparentBaselinePath}\" → \"{newPath}\".";
+        }
+
+        private void ClearReparentBaseline()
+        {
+            reparentUpdatedClips.Clear();
+            reparentResultMessage = string.Empty;
+            reparentResultType = MessageType.None;
             reparentBaselinePath = string.Empty;
             reparentTargetInstanceId = 0;
             reparentMotionRootInstanceId = 0;
@@ -571,11 +622,12 @@ namespace AnimationHelper
             return path;
         }
 
-        private static void ReplaceAnimationClipHierarchyPaths(AnimationClip clip, string oldPath, string newPath)
+        /// <summary>Returns how many curves were moved from <paramref name="oldPath" /> to <paramref name="newPath" />.</summary>
+        private static int ReplaceAnimationClipHierarchyPaths(AnimationClip clip, string oldPath, string newPath)
         {
             if (clip == null || oldPath == newPath)
             {
-                return;
+                return 0;
             }
 
             var floatBindings = AnimationUtility.GetCurveBindings(clip);
@@ -643,6 +695,8 @@ namespace AnimationHelper
                 var m = objMoves[i];
                 AnimationUtility.SetObjectReferenceCurve(clip, m.to, m.keys);
             }
+
+            return floatMoves.Count + objMoves.Count;
         }
 
         private static void ResolveAnimationRoot(Transform selected, AnimationClip clip, out Transform motionRoot, out string curvePath)
@@ -737,7 +791,8 @@ namespace AnimationHelper
 
             DrawSectionTitle("Sorting Layer & Order");
             EditorGUILayout.HelpBox(
-                "Seçili GameObject ve alt objelerindeki Renderer (SpriteRenderer, ParticleSystem vb.) ve Canvas bileşenlerinin Sorting Layer ve Order in Layer değerlerini düzenleyin.",
+                "Seçili GameObject ve alt objelerindeki Renderer (SpriteRenderer, ParticleSystem vb.) ve Canvas bileşenlerinin Sorting Layer ve Order in Layer değerlerini düzenleyin.\n\n" +
+                "Sıralamayı üst Canvas'tan alan iç Canvas'lar (Override Sorting kapalı) doğrudan seçilmedikçe atlanır.",
                 MessageType.Info);
 
             EditorGUILayout.Space(SpacingSubsection);
@@ -816,12 +871,12 @@ namespace AnimationHelper
                 {
                     if (GUILayout.Button("Sorting Layer'ı Uygula", GUILayout.Height(ButtonHeightPrimary)))
                     {
-                        ApplySortingLayerToTargets(renderers, canvases, hierarchySortingLayerName, false, hierarchySortingOrder);
+                        ApplySortingLayerToTargets(renderers, canvases, hierarchySortingLayerName, false, 0, false);
                     }
 
                     if (GUILayout.Button("Layer ve Order'ı Uygula", GUILayout.Height(ButtonHeightPrimary)))
                     {
-                        ApplySortingLayerToTargets(renderers, canvases, hierarchySortingLayerName, true, hierarchySortingOrder);
+                        RequestApplySortingOrder(renderers, canvases, hierarchySortingLayerName, hierarchySortingOrder);
                     }
                 }
 
@@ -831,7 +886,7 @@ namespace AnimationHelper
                 {
                     if (GUILayout.Button("Sadece Order'ı Uygula", GUILayout.Height(ButtonHeightStandard)))
                     {
-                        ApplySortingLayerToTargets(renderers, canvases, null, true, hierarchySortingOrder);
+                        RequestApplySortingOrder(renderers, canvases, null, hierarchySortingOrder);
                     }
 
                     if (GUILayout.Button("Seçiliden Al", GUILayout.Height(ButtonHeightStandard)))
@@ -896,7 +951,8 @@ namespace AnimationHelper
                     var canvases = sGo.GetComponentsInChildren<Canvas>(true);
                     foreach (var c in canvases)
                     {
-                        if (c != null && !list.Contains(c))
+                        if (c != null && !list.Contains(c)
+                            && (!InheritsCanvasSorting(c) || Array.IndexOf(selection, c.gameObject) >= 0))
                         {
                             list.Add(c);
                         }
@@ -916,6 +972,66 @@ namespace AnimationHelper
             }
 
             return list;
+        }
+
+        /// <summary>True for a nested Canvas that draws with its parent Canvas; writing an order to it would detach it.</summary>
+        private static bool InheritsCanvasSorting(Canvas canvas)
+        {
+            var parent = canvas.transform.parent;
+            return !canvas.overrideSorting && parent != null && parent.GetComponentInParent<Canvas>(true) != null;
+        }
+
+        private static bool TryGetSortingOrderRange(List<Renderer> renderers, List<Canvas> canvases, out int min, out int max)
+        {
+            min = int.MaxValue;
+            max = int.MinValue;
+            foreach (var r in renderers)
+            {
+                if (r == null) continue;
+                min = Mathf.Min(min, r.sortingOrder);
+                max = Mathf.Max(max, r.sortingOrder);
+            }
+
+            foreach (var c in canvases)
+            {
+                if (c == null) continue;
+                min = Mathf.Min(min, c.sortingOrder);
+                max = Mathf.Max(max, c.sortingOrder);
+            }
+
+            return min <= max;
+        }
+
+        /// <summary>
+        /// Applies the order; when the targets have different orders, first asks whether to keep their relative order.
+        /// Runs after the current GUI event because the dialog would break its layout pass.
+        /// </summary>
+        private static void RequestApplySortingOrder(List<Renderer> renderers, List<Canvas> canvases, string layerName, int order)
+        {
+            EditorApplication.delayCall += () =>
+            {
+                var keepRelative = false;
+                if (TryGetSortingOrderRange(renderers, canvases, out var min, out var max) && min != max)
+                {
+                    var choice = EditorUtility.DisplayDialogComplex(
+                        "Order değerleri farklı",
+                        $"Hedefteki {renderers.Count + canvases.Count} renderer/canvas'ın order değerleri farklı ({min} ile {max} arası).\n\n" +
+                        $"Sırayı koru: en düşük order {order} olur, diğerleri aynı farkla kayar.\n" +
+                        $"Hepsini eşitle: tümü {order} olur, parçaların çizim sırası bozulabilir.",
+                        "Sırayı koru",
+                        "Vazgeç",
+                        "Hepsini eşitle");
+                    if (choice == 1)
+                    {
+                        return;
+                    }
+
+                    keepRelative = choice == 0;
+                }
+
+                ApplySortingLayerToTargets(renderers, canvases, layerName, true, order, keepRelative);
+                RepaintAnimationHelperWindows();
+            };
         }
 
         private static void GetSortingStatus(List<Renderer> renderers, List<Canvas> canvases, out string layerStatus, out string orderStatus)
@@ -955,8 +1071,9 @@ namespace AnimationHelper
             orderStatus = mixedOrder ? "«Mixed»" : (firstOrder.HasValue ? firstOrder.Value.ToString() : "None");
         }
 
-        private static void ApplySortingLayerToTargets(List<Renderer> renderers, List<Canvas> canvases, string layerName, bool applyOrder, int order)
+        private static void ApplySortingLayerToTargets(List<Renderer> renderers, List<Canvas> canvases, string layerName, bool applyOrder, int order, bool keepRelative)
         {
+            var delta = keepRelative && TryGetSortingOrderRange(renderers, canvases, out var minOrder, out _) ? order - minOrder : 0;
             var objectsToRecord = new List<UnityEngine.Object>();
             if (renderers != null)
             {
@@ -992,7 +1109,7 @@ namespace AnimationHelper
                     }
                     if (applyOrder)
                     {
-                        r.sortingOrder = order;
+                        r.sortingOrder = keepRelative ? r.sortingOrder + delta : order;
                     }
                     EditorUtility.SetDirty(r);
                 }
@@ -1011,7 +1128,7 @@ namespace AnimationHelper
                     }
                     if (applyOrder)
                     {
-                        c.sortingOrder = order;
+                        c.sortingOrder = keepRelative ? c.sortingOrder + delta : order;
                     }
                     EditorUtility.SetDirty(c);
                 }

@@ -16,7 +16,8 @@ namespace AnimationHelper
             DrawSectionTitle("PSD → Hierarchy");
             EditorGUILayout.HelpBox(
                 "Pick an external PSD file. Layers are read with the built-in raw decoder first; if PNG export fails, the file is copied under Assets and layer Sprites are matched. " +
-                "That fallback requires the «2D PSD Importer» package (com.unity.2d.psdimporter) from Package Manager.",
+                "That fallback requires the «2D PSD Importer» package (com.unity.2d.psdimporter) from Package Manager.\n\n" +
+                "Layers hidden in Photoshop are created inactive. Layer opacity, blend modes and effects are not applied.",
                 MessageType.Info);
 
             EditorGUILayout.Space(SpacingSubsection);
@@ -115,7 +116,8 @@ namespace AnimationHelper
             {
                 if (GUILayout.Button("Build hierarchy", GUILayout.Height(ButtonHeightPrimary)))
                 {
-                    TryCreatePsdHierarchyFromPsdTab();
+                    // Outside OnGUI: the build opens dialogs, which would break the current layout pass.
+                    EditorApplication.delayCall += TryCreatePsdHierarchyFromPsdTab;
                 }
             }
 
@@ -333,8 +335,16 @@ namespace AnimationHelper
                 bottomToTop,
                 tree,
                 ppu,
+                ConfirmPsdPngOverwrite,
                 out spritesByNode,
+                out var exportCancelled,
                 out var exportErr);
+
+            if (exportCancelled)
+            {
+                Undo.CollapseUndoOperations(group);
+                return;
+            }
 
             if (!exportOk)
             {
@@ -368,6 +378,73 @@ namespace AnimationHelper
                 ppu,
                 ResolvePsdSortingLayerForImport());
             Undo.CollapseUndoOperations(group);
+
+            ReportPsdLayersWithoutImage(leaves, spritesByNode);
+        }
+
+        private static bool ConfirmPsdPngOverwrite(IReadOnlyList<string> existingAssetPaths)
+        {
+            var names = new List<string>(existingAssetPaths.Count);
+            foreach (var path in existingAssetPaths)
+            {
+                names.Add(Path.GetFileName(path));
+            }
+
+            var folder = Path.GetDirectoryName(existingAssetPaths[0])?.Replace("\\", "/");
+            return EditorUtility.DisplayDialog(
+                "Replace existing PNGs?",
+                $"{existingAssetPaths.Count} PNG file(s) already exist in {folder}:\n\n{JoinForDialog(names)}\n\n" +
+                "They will be replaced and their Sprite import settings reset. This cannot be undone with Undo.",
+                "Replace",
+                "Cancel");
+        }
+
+        /// <summary>
+        /// Leaves without a sprite became empty GameObjects. Unreadable ones get a dialog; layers with no pixels
+        /// in the PSD are expected and only logged.
+        /// </summary>
+        private static void ReportPsdLayersWithoutImage(
+            List<PsdTreeNode> leaves,
+            IReadOnlyDictionary<PsdTreeNode, Sprite> spritesByNode)
+        {
+            var unreadable = new List<string>();
+            var empty = new List<string>();
+            foreach (var leaf in leaves)
+            {
+                if (spritesByNode.ContainsKey(leaf))
+                {
+                    continue;
+                }
+
+                var hasPixels = leaf.LayerWidth > 0 && leaf.LayerHeight > 0;
+                (hasPixels ? unreadable : empty).Add(leaf.Name);
+            }
+
+            if (empty.Count > 0)
+            {
+                Debug.Log($"[PSD] {empty.Count} layer(s) have no pixels and were created empty: {string.Join(", ", empty)}");
+            }
+
+            if (unreadable.Count == 0)
+            {
+                return;
+            }
+
+            Debug.LogWarning(
+                $"[PSD] {unreadable.Count} layer(s) could not be read and were created empty: {string.Join(", ", unreadable)}");
+            EditorUtility.DisplayDialog(
+                "PSD",
+                $"{unreadable.Count} of {leaves.Count} layers could not be read and were created as empty GameObjects:\n\n" +
+                $"{JoinForDialog(unreadable)}\n\n" +
+                "Try rasterizing them in Photoshop and build again. The full list is in the Console.",
+                "OK");
+        }
+
+        private static string JoinForDialog(List<string> names)
+        {
+            const int maxShown = 8;
+            var shown = string.Join("\n", names.GetRange(0, Mathf.Min(maxShown, names.Count)));
+            return names.Count > maxShown ? $"{shown}\n… and {names.Count - maxShown} more" : shown;
         }
     }
 }

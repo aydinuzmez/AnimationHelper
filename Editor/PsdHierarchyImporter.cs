@@ -27,7 +27,7 @@ namespace AnimationHelper
 
         /// <summary>
         ///     Creates a GameObject hierarchy under <paramref name="parent" /> from the PSD layer tree,
-        ///     giving each leaf its sprite and a sequential sorting order.
+        ///     giving each leaf its sprite and a sequential sorting order. Layers hidden in Photoshop are created inactive.
         /// </summary>
         /// <param name="parent">Transform the created hierarchy is parented under.</param>
         /// <param name="root">Root PSD tree node whose children are instantiated.</param>
@@ -177,6 +177,11 @@ namespace AnimationHelper
                     pixelsPerUnit,
                     sortingLayerName,
                     documentDimensionsOk);
+            }
+
+            if (node.IsHidden)
+            {
+                go.SetActive(false);
             }
         }
 

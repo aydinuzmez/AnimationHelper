@@ -20,6 +20,8 @@ namespace AnimationHelper
         /// </summary>
         /// <param name="allLayersFallback">If no leaves in tree or no match, try PNG from all layer indices.</param>
         /// <param name="treeRootForSpriteLookup">Used to attach sprite to the correct leaf in flat export (may be null).</param>
+        /// <param name="confirmOverwrite">Asked with the asset paths that already exist, before anything is written; false stops the export.</param>
+        /// <param name="cancelled">True when <paramref name="confirmOverwrite" /> declined; nothing was written.</param>
         internal static bool TryExportPngsFromDecodedRgba(
             string exportFolderAssetPath,
             IReadOnlyList<PsdTreeNode> leavesInOrder,
@@ -27,10 +29,13 @@ namespace AnimationHelper
             IReadOnlyList<PsdLayerHierarchyReader.LayerRecord> allLayersFallback,
             PsdTreeNode treeRootForSpriteLookup,
             float pixelsPerUnit,
+            Func<IReadOnlyList<string>, bool> confirmOverwrite,
             out Dictionary<PsdTreeNode, Sprite> spritesByNode,
+            out bool cancelled,
             out string error)
         {
             spritesByNode = null;
+            cancelled = false;
             error = null;
 
             if (string.IsNullOrEmpty(exportFolderAssetPath) || !exportFolderAssetPath.StartsWith("Assets/", StringComparison.Ordinal))
@@ -47,33 +52,20 @@ namespace AnimationHelper
 
             exportFolderAssetPath = exportFolderAssetPath.Replace("\\", "/");
 
-            if (!AssetDatabase.IsValidFolder(exportFolderAssetPath))
-            {
-                var folderName = Path.GetFileName(exportFolderAssetPath);
-                var parentOfFolder = Path.GetDirectoryName(exportFolderAssetPath)?.Replace("\\", "/");
-                if (string.IsNullOrEmpty(parentOfFolder))
-                {
-                    error = "Could not create output folder.";
-                    return false;
-                }
+            // Ignore case: "Eye" and "eye" are the same file on default macOS and Windows disks.
+            var usedStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pending = new List<(PsdTreeNode leaf, string relPng, string absPng, byte[] pngBytes)>();
 
-                AssetDatabase.CreateFolder(parentOfFolder, folderName);
-            }
-
-            var usedStems = new HashSet<string>(StringComparer.Ordinal);
-            var written = new List<(PsdTreeNode leaf, string relPng)>();
-            var writeFailureMessage = (string)null;
-
-            bool TryAppendExport(PsdTreeNode leafOrNull, int layerIdx, string displayName, int layerW, int layerH, byte[] rgba)
+            void AppendExport(PsdTreeNode leafOrNull, int layerIdx, string displayName, int layerW, int layerH, byte[] rgba)
             {
                 if (rgba == null || rgba.Length < 4)
                 {
-                    return true;
+                    return;
                 }
 
                 if (!TryResolveExportDimensions(layerW, layerH, rgba.Length, out var w, out var h))
                 {
-                    return true;
+                    return;
                 }
 
                 var stem = PsdEditorNaming.MakeUniqueFileStem(
@@ -93,23 +85,12 @@ namespace AnimationHelper
                 }
                 catch
                 {
-                    return true;
+                    return;
                 }
 
                 if (pngBytes == null || pngBytes.Length == 0)
                 {
-                    return true;
-                }
-
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(abs) ?? string.Empty);
-                    File.WriteAllBytes(abs, pngBytes);
-                }
-                catch (Exception ex)
-                {
-                    writeFailureMessage = $"Could not write PNG: {ex.Message}";
-                    return false;
+                    return;
                 }
 
                 var nodeForDict = leafOrNull;
@@ -118,8 +99,7 @@ namespace AnimationHelper
                     nodeForDict = FindLeafBySourceIndex(treeRootForSpriteLookup, layerIdx);
                 }
 
-                written.Add((nodeForDict, relPng));
-                return true;
+                pending.Add((nodeForDict, relPng, abs, pngBytes));
             }
 
             foreach (var leaf in leavesInOrder)
@@ -135,14 +115,10 @@ namespace AnimationHelper
                     continue;
                 }
 
-                if (!TryAppendExport(leaf, idx, leaf.Name, leaf.LayerWidth, leaf.LayerHeight, rgbaByLayerIndex[idx]))
-                {
-                    error = writeFailureMessage;
-                    return false;
-                }
+                AppendExport(leaf, idx, leaf.Name, leaf.LayerWidth, leaf.LayerHeight, rgbaByLayerIndex[idx]);
             }
 
-            if (written.Count == 0 && allLayersFallback != null && allLayersFallback.Count > 0)
+            if (pending.Count == 0 && allLayersFallback != null && allLayersFallback.Count > 0)
             {
                 for (var i = 0; i < allLayersFallback.Count && i < rgbaByLayerIndex.Length; i++)
                 {
@@ -150,15 +126,11 @@ namespace AnimationHelper
                     var lw = Math.Abs(rec.Right - rec.Left);
                     var lh = Math.Abs(rec.Bottom - rec.Top);
                     var nm = string.IsNullOrWhiteSpace(rec.Name) ? $"Layer_{i}" : rec.Name.Trim();
-                    if (!TryAppendExport(null, i, nm, lw, lh, rgbaByLayerIndex[i]))
-                    {
-                        error = writeFailureMessage;
-                        return false;
-                    }
+                    AppendExport(null, i, nm, lw, lh, rgbaByLayerIndex[i]);
                 }
             }
 
-            if (written.Count == 0)
+            if (pending.Count == 0)
             {
                 var nullRgba = 0;
                 var nonNull = 0;
@@ -186,11 +158,45 @@ namespace AnimationHelper
                 return false;
             }
 
+            var existing = pending.Where(p => File.Exists(p.absPng)).Select(p => p.relPng).ToList();
+            if (existing.Count > 0 && confirmOverwrite != null && !confirmOverwrite(existing))
+            {
+                cancelled = true;
+                return false;
+            }
+
+            if (!AssetDatabase.IsValidFolder(exportFolderAssetPath))
+            {
+                var folderName = Path.GetFileName(exportFolderAssetPath);
+                var parentOfFolder = Path.GetDirectoryName(exportFolderAssetPath)?.Replace("\\", "/");
+                if (string.IsNullOrEmpty(parentOfFolder))
+                {
+                    error = "Could not create output folder.";
+                    return false;
+                }
+
+                AssetDatabase.CreateFolder(parentOfFolder, folderName);
+            }
+
+            foreach (var (_, _, absPng, pngBytes) in pending)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(absPng) ?? string.Empty);
+                    File.WriteAllBytes(absPng, pngBytes);
+                }
+                catch (Exception ex)
+                {
+                    error = $"Could not write PNG: {ex.Message}";
+                    return false;
+                }
+            }
+
             AssetDatabase.Refresh();
 
             spritesByNode = new Dictionary<PsdTreeNode, Sprite>();
 
-            foreach (var (leaf, relPng) in written)
+            foreach (var (leaf, relPng, _, _) in pending)
             {
                 if (leaf == null)
                 {
