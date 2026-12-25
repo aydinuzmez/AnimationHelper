@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -38,6 +39,7 @@ namespace AnimationHelper
             public float SlopeOut;
         }
 
+        private const int MotionCount = 5;
         private static readonly string[] MotionNames = { "Jump", "Pop In", "Pop Out", "Tap", "Sway" };
         private static readonly string[] Axes = { "x", "y", "z" };
 
@@ -58,7 +60,8 @@ namespace AnimationHelper
         private const string PrefsTapSquash = "AnimationHelper.Prefs.TapSquash";
         private const string PrefsSwayDuration = "AnimationHelper.Prefs.SwayDuration";
         private const string PrefsSwayAngle = "AnimationHelper.Prefs.SwayAngle";
-        private const string PrefsSwayDelay = "AnimationHelper.Prefs.SwayDelay";
+        private const string PrefsMotionDelay = "AnimationHelper.Prefs.MotionDelay.";
+        private const string PrefsMotionPause = "AnimationHelper.Prefs.MotionPause.";
 
         private const float DefaultPopInDuration = 0.35f;
         private const float DefaultPopInOvershoot = 0.15f;
@@ -68,8 +71,11 @@ namespace AnimationHelper
         private const float DefaultTapSquash = 0.15f;
         private const float DefaultSwayDuration = 2f;
         private const float DefaultSwayAngle = 5f;
-        private const int DefaultSwayCycles = 1;
-        private const float DefaultSwayDelay = 0.15f;
+        private const int DefaultLoops = 1;
+        private const float DefaultPause = 0.5f;
+
+        /// <summary>By <see cref="MotionKind"/>.</summary>
+        private static readonly float[] DefaultDelays = { 0.1f, 0.08f, 0.05f, 0.1f, 0.15f };
 
         [SerializeField] private MotionKind motion;
         [SerializeField] private float popInDuration;
@@ -80,13 +86,21 @@ namespace AnimationHelper
         [SerializeField] private float tapSquash;
         [SerializeField] private float swayDuration;
         [SerializeField] private float swayAngle;
-        [SerializeField] private int swayCycles;
-        [SerializeField] private float swayDelay;
+
+        // By MotionKind.
+        [SerializeField] private int[] motionLoops = new int[MotionCount];
+        [SerializeField] private float[] motionPauses = new float[MotionCount];
+        [SerializeField] private float[] motionDelays = new float[MotionCount];
 
         /// <summary>Raised on every settings change, so copied keys are rebuilt.</summary>
         private int motionSettingsVersion;
 
         private string MotionName => MotionNames[(int)motion];
+
+        /// <summary>An object appears or disappears once; the other motions can repeat.</summary>
+        private bool CanLoop => motion == MotionKind.Jump || motion == MotionKind.Tap || motion == MotionKind.Sway;
+
+        private int Loops => CanLoop ? motionLoops[(int)motion] : 1;
 
         private void LoadMotionPrefs()
         {
@@ -99,9 +113,13 @@ namespace AnimationHelper
             tapSquash = EditorPrefs.GetFloat(PrefsTapSquash, DefaultTapSquash);
             swayDuration = EditorPrefs.GetFloat(PrefsSwayDuration, DefaultSwayDuration);
             swayAngle = EditorPrefs.GetFloat(PrefsSwayAngle, DefaultSwayAngle);
-            // Not remembered: several loops are a one-time choice, and a forgotten one pastes far more keys than expected.
-            swayCycles = DefaultSwayCycles;
-            swayDelay = EditorPrefs.GetFloat(PrefsSwayDelay, DefaultSwayDelay);
+            for (var i = 0; i < MotionCount; i++)
+            {
+                // Not remembered: several loops are a one-time choice, and a forgotten one pastes far more keys than expected.
+                motionLoops[i] = DefaultLoops;
+                motionPauses[i] = EditorPrefs.GetFloat(PrefsMotionPause + i, DefaultPause);
+                motionDelays[i] = EditorPrefs.GetFloat(PrefsMotionDelay + i, DefaultDelays[i]);
+            }
         }
 
         private void SaveMotionPrefs()
@@ -123,7 +141,11 @@ namespace AnimationHelper
             EditorPrefs.SetFloat(PrefsTapSquash, tapSquash);
             EditorPrefs.SetFloat(PrefsSwayDuration, swayDuration);
             EditorPrefs.SetFloat(PrefsSwayAngle, swayAngle);
-            EditorPrefs.SetFloat(PrefsSwayDelay, swayDelay);
+            for (var i = 0; i < MotionCount; i++)
+            {
+                EditorPrefs.SetFloat(PrefsMotionPause + i, motionPauses[i]);
+                EditorPrefs.SetFloat(PrefsMotionDelay + i, motionDelays[i]);
+            }
         }
 
         /// <summary>Resets the shown motion only.</summary>
@@ -150,11 +172,12 @@ namespace AnimationHelper
                 case MotionKind.Sway:
                     swayDuration = DefaultSwayDuration;
                     swayAngle = DefaultSwayAngle;
-                    swayCycles = DefaultSwayCycles;
-                    swayDelay = DefaultSwayDelay;
                     break;
             }
 
+            motionLoops[(int)motion] = DefaultLoops;
+            motionPauses[(int)motion] = DefaultPause;
+            motionDelays[(int)motion] = DefaultDelays[(int)motion];
             SaveMotionPrefs();
             Repaint();
         }
@@ -168,7 +191,47 @@ namespace AnimationHelper
             Repaint();
         }
 
-        private void DrawAnimationTab(GameObject go)
+        private void DrawRepeatSettings()
+        {
+            var index = (int)motion;
+            EditorGUILayout.Space(SpacingJumpSubsection);
+            if (CanLoop)
+            {
+                motionLoops[index] = EditorGUILayout.IntSlider(
+                    new GUIContent("Loops", "How many loops are pasted one after another. 1 = a single loop."),
+                    motionLoops[index],
+                    1,
+                    10);
+                if (motion != MotionKind.Sway)
+                {
+                    using (new EditorGUI.DisabledScope(motionLoops[index] == 1))
+                    {
+                        motionPauses[index] = EditorGUILayout.Slider(
+                            new GUIContent("Pause (s)", "How long the object rests between two loops."),
+                            motionPauses[index],
+                            0f,
+                            3f);
+                    }
+                }
+            }
+
+            motionDelays[index] = EditorGUILayout.Slider(
+                new GUIContent(
+                    "Delay (s)",
+                    "With several objects selected, each one starts this much after the one to its left. 0 = all together."),
+                motionDelays[index],
+                0f,
+                2f);
+
+            var count = GetMotionTargets(out _).Count;
+            EditorGUILayout.LabelField(
+                count > 1
+                    ? $"{count} objects selected; they start from left to right."
+                    : "Select several objects to play them one after another.",
+                EditorStyles.wordWrappedMiniLabel);
+        }
+
+        private void DrawAnimationTab()
         {
             if (Event.current.type != EventType.Layout && Event.current.type != EventType.Repaint)
             {
@@ -220,25 +283,15 @@ namespace AnimationHelper
                         swayAngle,
                         0.5f,
                         45f);
-                    swayCycles = EditorGUILayout.IntSlider(
-                        new GUIContent("Loops", "How many loops are pasted one after another. 1 = a single loop."),
-                        swayCycles,
-                        1,
-                        10);
-                    swayDelay = EditorGUILayout.Slider(
-                        new GUIContent(
-                            "Wind delay (s per unit)",
-                            "Objects further to the right swing later, so a row moves like wind passing through it. 0 = all together."),
-                        swayDelay,
-                        0f,
-                        2f);
                     break;
             }
+
+            DrawRepeatSettings();
 
             EditorGUILayout.Space(SpacingSubsection);
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUI.DisabledScope(!s_Animating && go == null))
+                using (new EditorGUI.DisabledScope(!s_Animating && Selection.activeTransform == null))
                 {
                     var label = s_Animating
                         ? new GUIContent("Stop", "Puts the object back as it was.")
@@ -246,20 +299,18 @@ namespace AnimationHelper
                     if (GUILayout.Button(label, GUILayout.Height(ButtonHeightPrimary)))
                     {
                         // Starting and stopping change the layout, so they must not happen during this GUI event.
-                        var previewTarget = go != null ? go.transform : null;
-                        EditorApplication.delayCall += () => TogglePreview(previewTarget);
+                        EditorApplication.delayCall += TogglePreview;
                     }
                 }
 
-                using (new EditorGUI.DisabledScope(go == null))
+                using (new EditorGUI.DisabledScope(Selection.activeTransform == null))
                 {
                     if (GUILayout.Button(
                         new GUIContent("Copy", "Stops the preview. Then press Ctrl/Cmd+V in the Animation window."),
                         GUILayout.Height(ButtonHeightPrimary)))
                     {
                         // The message changes the layout, so it must not appear during this GUI event.
-                        var copyTarget = go.transform;
-                        EditorApplication.delayCall += () => CopyMotion(copyTarget);
+                        EditorApplication.delayCall += CopyMotion;
                     }
                 }
 
@@ -284,21 +335,41 @@ namespace AnimationHelper
         /// Puts the shown motion on the Animation window's clipboard. The clip is only changed when the user pastes there.
         /// Until other keys are copied, the motion follows the selection, so it can be pasted on one object after another.
         /// </summary>
-        private void CopyMotion(Transform selected)
+        private void CopyMotion()
         {
-            if (selected == null)
-            {
-                return;
-            }
-
             EditorApplication.update -= FollowSelectionWithCopiedMotion;
-            // Copying ends the trying out; it also puts the object back before its pose is read.
+            // Copying ends the trying out; it also puts the objects back before their pose is read.
             StopPreview();
-            if (PutMotionOnClipboard(selected, true))
+            var targets = GetMotionTargets(out var leftOut);
+            if (targets.Count > 0 && PutMotionOnClipboard(targets, leftOut, true))
             {
-                copiedMotionState = GetMotionCopyState(selected);
+                copiedMotionState = new MotionCopyState(targets, motionSettingsVersion);
                 EditorApplication.update += FollowSelectionWithCopiedMotion;
             }
+        }
+
+        /// <summary>
+        /// The selected objects under the active object's animation root, from left to right.
+        /// A child of another selected object is not listed: it already moves with its parent.
+        /// </summary>
+        private static List<Transform> GetMotionTargets(out int leftOut)
+        {
+            leftOut = 0;
+            var active = Selection.activeTransform;
+            if (active == null)
+            {
+                return new List<Transform>();
+            }
+
+            var root = FindNearestAnimationRoot(active);
+            var selected = Selection.transforms;
+            var targets = selected
+                .Where(t => FindNearestAnimationRoot(t) == root)
+                .OrderBy(t => root != null ? root.InverseTransformPoint(t.position).x : t.position.x)
+                .ThenBy(t => t.GetSiblingIndex())
+                .ToList();
+            leftOut = selected.Length - targets.Count;
+            return targets;
         }
 
         /// <summary>
@@ -314,104 +385,112 @@ namespace AnimationHelper
                 return;
             }
 
-            var go = Selection.activeGameObject;
             var window = AnimationWindowKeyClipboard.FindOpenWindow();
-            if (go == null || (window != null && window.playing))
+            if (window != null && window.playing)
             {
                 return;
             }
 
             using (RestPoseScope.Enter())
             {
-                var state = GetMotionCopyState(go.transform);
+                var targets = GetMotionTargets(out var leftOut);
+                if (targets.Count == 0)
+                {
+                    return;
+                }
+
+                var state = new MotionCopyState(targets, motionSettingsVersion);
                 if (state.Equals(copiedMotionState))
                 {
                     return;
                 }
 
+                var onlyPoseChanged = state.HasSameTargetsAndSettings(copiedMotionState);
                 copiedMotionState = state;
-                if (!PutMotionOnClipboard(go.transform, false))
+                if (onlyPoseChanged && motion != MotionKind.Sway && targets.Exists(HasNoSize))
                 {
-                    // Otherwise a paste would still go to the object selected before.
+                    // Hidden at this frame, for example by the Pop In just pasted. The keys made before are still right.
+                    return;
+                }
+
+                if (!PutMotionOnClipboard(targets, leftOut, false))
+                {
+                    // Otherwise a paste would still go to the objects selected before.
                     AnimationWindowKeyClipboard.ClearOurKeys();
                 }
             }
         }
 
-        private MotionCopyState GetMotionCopyState(Transform selected)
+        /// <summary>Everything the copied keys depend on.</summary>
+        private sealed class MotionCopyState
         {
-            var window = AnimationWindowKeyClipboard.FindOpenWindow();
-            return new MotionCopyState
-            {
-                Target = selected,
-                Clip = window != null ? window.animationClip : null,
-                Time = window != null ? window.time : 0f,
-                Position = selected.localPosition,
-                Scale = selected.localScale,
-                WorldPosition = selected.position,
-                Rotation = selected.localRotation,
-                Settings = motionSettingsVersion
-            };
-        }
+            private readonly List<Transform> targets;
+            private readonly List<(Pose3 Local, Vector3 World)> poses;
+            private readonly AnimationClip clip;
+            private readonly float time;
+            private readonly int settings;
 
-        private struct MotionCopyState : System.IEquatable<MotionCopyState>
-        {
-            public Transform Target;
-            public AnimationClip Clip;
-            public float Time;
-            public Vector3 Position;
-            public Vector3 Scale;
-            public Vector3 WorldPosition;
-            public Quaternion Rotation;
-            public int Settings;
+            public MotionCopyState(List<Transform> targets, int settings)
+            {
+                var window = AnimationWindowKeyClipboard.FindOpenWindow();
+                this.targets = targets;
+                this.settings = settings;
+                poses = targets.ConvertAll(t => (Pose3.Of(t), t.position));
+                clip = window != null ? window.animationClip : null;
+                time = window != null ? window.time : 0f;
+            }
+
+            public bool HasSameTargetsAndSettings(MotionCopyState other)
+            {
+                return other != null && settings == other.settings && targets.SequenceEqual(other.targets);
+            }
 
             public bool Equals(MotionCopyState other)
             {
-                return ReferenceEquals(Target, other.Target)
-                    && ReferenceEquals(Clip, other.Clip)
-                    && Time.Equals(other.Time)
-                    && Position.Equals(other.Position)
-                    && Scale.Equals(other.Scale)
-                    && WorldPosition.Equals(other.WorldPosition)
-                    && Rotation.Equals(other.Rotation)
-                    && Settings == other.Settings;
+                return HasSameTargetsAndSettings(other)
+                    && ReferenceEquals(clip, other.clip)
+                    && time.Equals(other.time)
+                    && poses.SequenceEqual(other.poses);
             }
         }
 
-        private bool PutMotionOnClipboard(Transform selected, bool deselectRows)
+        private bool PutMotionOnClipboard(List<Transform> targets, int leftOut, bool deselectRows)
         {
-            if (motion == MotionKind.Jump && selected is RectTransform)
-            {
-                SetMotionMessage(MessageType.Warning, "Jump does not support UI objects (Rect Transform): it moves Transform position.");
-                return false;
-            }
-
-            var root = FindNearestAnimationRoot(selected);
+            var root = FindNearestAnimationRoot(targets[0]);
             if (root == null)
             {
                 SetMotionMessage(
                     MessageType.Warning,
-                    $"\"{selected.name}\" has no Animation or Animator on it or above it, so there is no clip to paste into.");
+                    $"\"{targets[0].name}\" has no Animation or Animator on it or above it, so there is no clip to paste into.");
                 return false;
             }
 
-            if (motion != MotionKind.Sway && Mathf.Approximately(selected.localScale.x * selected.localScale.y, 0f))
+            foreach (var target in targets)
             {
-                SetMotionMessage(
-                    MessageType.Warning,
-                    $"\"{selected.name}\" has scale 0 at this frame, so its normal size is unknown. " +
-                    "Turn off Preview in the Animation window, or go to a frame where the object is visible.");
-                return false;
+                if (motion == MotionKind.Jump && target is RectTransform)
+                {
+                    SetMotionMessage(
+                        MessageType.Warning,
+                        $"Jump does not support UI objects (Rect Transform) such as \"{target.name}\": it moves Transform position.");
+                    return false;
+                }
+
+                if (motion != MotionKind.Sway && HasNoSize(target))
+                {
+                    SetMotionMessage(
+                        MessageType.Warning,
+                        $"\"{target.name}\" has scale 0 at this frame, so its normal size is unknown. " +
+                        "Turn off Preview in the Animation window, or go to a frame where the object is visible.");
+                    return false;
+                }
             }
 
             var window = AnimationWindowKeyClipboard.FindOpenWindow();
             var openClip = window != null ? window.animationClip : null;
             var frameRate = GetMotionFrameRate();
 
-            var motionCurves = BuildMotion(selected, frameRate);
-            var path = AnimationUtility.CalculateTransformPath(selected, root);
             var curves = new List<(EditorCurveBinding Binding, AnimationCurve Curve)>();
-            void Add(string property, AnimationCurve[] axisCurves)
+            void Add(string path, string property, AnimationCurve[] axisCurves)
             {
                 for (var i = 0; axisCurves != null && i < axisCurves.Length; i++)
                 {
@@ -424,9 +503,17 @@ namespace AnimationHelper
                 }
             }
 
-            Add(PositionProperty, motionCurves.Position);
-            Add(openClip != null && !openClip.legacy ? "localEulerAnglesRaw" : "localEulerAnglesBaked", motionCurves.Rotation);
-            Add(ScaleProperty, motionCurves.Scale);
+            var rotationProperty = openClip != null && !openClip.legacy ? "localEulerAnglesRaw" : "localEulerAnglesBaked";
+            var length = 0f;
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var path = AnimationUtility.CalculateTransformPath(targets[i], root);
+                var motionCurves = BuildMotion(targets[i], i, frameRate);
+                Add(path, PositionProperty, motionCurves.Position);
+                Add(path, rotationProperty, motionCurves.Rotation);
+                Add(path, ScaleProperty, motionCurves.Scale);
+                length = Mathf.Max(length, motionCurves.Duration);
+            }
 
             if (!AnimationWindowKeyClipboard.TryCopy(curves, frameRate, deselectRows, out var error))
             {
@@ -434,18 +521,23 @@ namespace AnimationHelper
                 return false;
             }
 
-            var message = $"The copied {MotionName} will go to \"{selected.name}\". " + (openClip != null
+            var message = $"The copied {MotionName} will go to {DescribeTargets(targets)}. " + (openClip != null
                 ? $"In the Animation window (\"{openClip.name}\"), click the start frame on the ruler and press Ctrl/Cmd+V."
                 : "Open the Animation window on its clip, click the start frame on the ruler and press Ctrl/Cmd+V.");
-            message += "\nSelect another object to paste it there instead.";
+            message += "\nSelect other objects to paste it there instead.";
 
             if (motion == MotionKind.Sway)
             {
-                message += $"\n{swayCycles} loop(s), {motionCurves.Rotation[2].length} keys on Rotation Z. It loops cleanly in a clip that ends {Mathf.RoundToInt(motionCurves.Duration * frameRate)} frames after the start frame.";
+                message += $"\n{Loops} loop(s). It loops cleanly in a clip that ends {Mathf.RoundToInt(length * frameRate)} frames after the start frame.";
+            }
+
+            if (leftOut > 0)
+            {
+                message += $"\n{leftOut} selected object(s) belong to another Animation or Animator and were left out.";
             }
 
             var start = window != null ? window.time : 0f;
-            var existing = openClip != null ? CountKeysBetween(openClip, curves, start, start + motionCurves.Duration) : 0;
+            var existing = openClip != null ? CountKeysBetween(openClip, curves, start, start + length) : 0;
             if (existing > 0)
             {
                 message += $"\nAt the current frame the motion lands on {existing} existing key(s). They stay and mix with it.";
@@ -453,6 +545,20 @@ namespace AnimationHelper
 
             SetMotionMessage(existing > 0 ? MessageType.Warning : MessageType.Info, message);
             return true;
+        }
+
+        private static bool HasNoSize(Transform target)
+        {
+            return Mathf.Approximately(target.localScale.x * target.localScale.y, 0f);
+        }
+
+        private static string DescribeTargets(List<Transform> targets)
+        {
+            const int maxNames = 5;
+            var names = string.Join(", ", targets.Take(maxNames).Select(t => $"\"{t.name}\""));
+            return targets.Count == 1
+                ? names
+                : $"{targets.Count} objects: {names}{(targets.Count > maxNames ? "…" : string.Empty)}";
         }
 
         private void SetMotionMessage(MessageType type, string message)
@@ -514,21 +620,87 @@ namespace AnimationHelper
             return count;
         }
 
-        private MotionCurves BuildMotion(Transform target, float frameRate)
+        /// <param name="order">Place of the object among the selected ones, from the left; it decides the delay.</param>
+        private MotionCurves BuildMotion(Transform target, int order, float frameRate)
         {
+            var delay = Mathf.RoundToInt(order * motionDelays[(int)motion] * frameRate);
+            if (motion == MotionKind.Sway)
+            {
+                return BuildSway(target, delay, frameRate);
+            }
+
+            MotionCurves once;
             switch (motion)
             {
                 case MotionKind.PopIn:
-                    return BuildPopIn(target.localScale, frameRate);
+                    once = BuildPopIn(target.localScale, frameRate);
+                    break;
                 case MotionKind.PopOut:
-                    return BuildPopOut(target.localScale, frameRate);
+                    once = BuildPopOut(target.localScale, frameRate);
+                    break;
                 case MotionKind.Tap:
-                    return BuildTap(target.localScale, frameRate);
-                case MotionKind.Sway:
-                    return BuildSway(target, frameRate);
+                    once = BuildTap(target.localScale, frameRate);
+                    break;
                 default:
-                    return BuildJump(target, frameRate);
+                    once = BuildJump(target, frameRate);
+                    break;
             }
+
+            AnimationCurve[] Repeat(AnimationCurve[] axisCurves)
+            {
+                var pause = Mathf.RoundToInt(motionPauses[(int)motion] * frameRate);
+                return axisCurves == null
+                    ? null
+                    : System.Array.ConvertAll(axisCurves, c => RepeatCurve(c, Loops, pause, delay, frameRate));
+            }
+
+            return new MotionCurves
+            {
+                Position = Repeat(once.Position),
+                Rotation = Repeat(once.Rotation),
+                Scale = Repeat(once.Scale)
+            };
+        }
+
+        /// <summary>
+        /// Loops with a pause between them. A delayed object holds its first value from the start,
+        /// so an object that pops in stays hidden until its turn.
+        /// </summary>
+        private static AnimationCurve RepeatCurve(AnimationCurve once, int loops, int pause, int delay, float frameRate)
+        {
+            var source = once.keys;
+            var length = Mathf.RoundToInt(source[^1].time * frameRate);
+            if (IsFlat(once))
+            {
+                return FlatCurve(source[0].value, delay + (loops * length) + ((loops - 1) * pause), frameRate);
+            }
+
+            var keys = new List<MotionKey>();
+            if (delay > 0)
+            {
+                keys.Add(new MotionKey { Frame = 0, Value = source[0].value });
+            }
+
+            for (var loop = 0; loop < loops; loop++)
+            {
+                var start = delay + (loop * (length + pause));
+                foreach (var key in source)
+                {
+                    var frame = start + Mathf.RoundToInt(key.time * frameRate);
+                    if (keys.Count > 0 && keys[^1].Frame == frame)
+                    {
+                        // Without a pause a loop ends on the key the next one starts with.
+                        var shared = keys[^1];
+                        shared.SlopeOut = key.outTangent;
+                        keys[^1] = shared;
+                        continue;
+                    }
+
+                    keys.Add(new MotionKey { Frame = frame, Value = key.value, SlopeIn = key.inTangent, SlopeOut = key.outTangent });
+                }
+            }
+
+            return ToCurve(keys, 1f, frameRate);
         }
 
         private MotionCurves BuildPopIn(Vector3 scale, float frameRate)
@@ -596,17 +768,16 @@ namespace AnimationHelper
         /// A sine with keys at its peaks and zero crossings. The delay shifts the phase instead of adding a pause,
         /// so every object still loops over the same frames.
         /// </summary>
-        private MotionCurves BuildSway(Transform target, float frameRate)
+        private MotionCurves BuildSway(Transform target, int delay, float frameRate)
         {
             var root = FindNearestAnimationRoot(target);
-            var distance = root != null ? root.InverseTransformPoint(target.position).x : 0f;
             var swing = ToFrames(swayDuration, frameRate);
-            var last = swing * swayCycles;
-            var shift = Mathf.Repeat(distance * swayDelay * frameRate / swing, 1f);
+            var last = swing * Loops;
+            var shift = Mathf.Repeat(delay / (float)swing, 1f);
             var rest = GetRestEuler(target, root);
 
             var frames = new SortedSet<int> { 0, last };
-            for (var quarter = 0; quarter <= (swayCycles * 4) + 4; quarter++)
+            for (var quarter = 0; quarter <= (Loops * 4) + 4; quarter++)
             {
                 var frame = Mathf.RoundToInt(((quarter * 0.25f) + shift - 1f) * swing);
                 // A key right next to the first or last one adds nothing.

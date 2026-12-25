@@ -11,19 +11,6 @@ namespace AnimationHelper
     {
         private void DrawPsdTab()
         {
-            EditorGUILayout.BeginVertical(SectionPanelStyle);
-
-            DrawSectionTitle("PSD → Hierarchy");
-            EditorGUILayout.HelpBox(
-                "Pick an external PSD file. Layers are read with the built-in raw decoder first; if PNG export fails, the file is copied under Assets and layer Sprites are matched. " +
-                "That fallback requires the «2D PSD Importer» package (com.unity.2d.psdimporter) from Package Manager.\n\n" +
-                "Layers hidden in Photoshop are created inactive. Layer opacity, blend modes and effects are not applied.",
-                MessageType.Info);
-
-            EditorGUILayout.Space(SpacingSubsection);
-
-            EditorGUILayout.LabelField("External PSD", EditorStyles.boldLabel);
-            EditorGUILayout.Space(SpacingAfterSectionTitle);
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button("Browse external PSD…", GUILayout.Height(ButtonHeightStandard)))
@@ -46,19 +33,17 @@ namespace AnimationHelper
             if (!string.IsNullOrEmpty(externalPsdFullPath))
             {
                 EditorGUILayout.Space(4f);
-                EditorGUILayout.LabelField("External", externalPsdFullPath, EditorStyles.miniLabel);
+                EditorGUILayout.LabelField(new GUIContent("PSD file"), new GUIContent(externalPsdFullPath, externalPsdFullPath), EditorStyles.miniLabel);
             }
 
-            EditorGUILayout.Space(SpacingMajorBlock);
-
-            DrawSectionTitle("PNG output");
+            EditorGUILayout.Space(SpacingJumpSubsection);
             using (new EditorGUILayout.HorizontalScope())
             {
                 // Label goes on the field itself: a separate PrefixLabel reserves the label width twice and overflows the window.
                 psdExportFolderAsset = EditorGUILayout.ObjectField(
                     new GUIContent(
-                        "Folder (Assets)",
-                        "Drag a folder from the Project window or use Browse to pick a path under Assets."),
+                        "PNG folder",
+                        "Layer PNGs are written here. Drag a folder from the Project window or use Browse to pick a path under Assets."),
                     psdExportFolderAsset,
                     typeof(DefaultAsset),
                     false,
@@ -97,12 +82,11 @@ namespace AnimationHelper
             EditorGUILayout.Space(4f);
             psdExportUseSubfolder = EditorGUILayout.Toggle(
                 new GUIContent(
-                    "Subfolder: fileName_layers",
+                    "Own subfolder",
                     "When enabled, PNGs are written under «PSDFileName_layers» inside the chosen folder; when disabled, directly into the selected folder."),
                 psdExportUseSubfolder);
 
-            EditorGUILayout.Space(SpacingSubsection);
-            DrawSectionTitle("Sprite & SpriteRenderer");
+            EditorGUILayout.Space(SpacingJumpSubsection);
             DrawPsdPixelsPerUnitField();
             DrawPsdSortingLayerPopup();
 
@@ -111,10 +95,15 @@ namespace AnimationHelper
                 AssetDatabase.IsValidFolder(AssetDatabase.GetAssetPath(psdExportFolderAsset));
             var canRun = useExternal && exportFolderOk;
 
-            EditorGUILayout.Space(SpacingMajorBlock);
+            EditorGUILayout.Space(SpacingSubsection);
             using (new EditorGUI.DisabledScope(!canRun))
             {
-                if (GUILayout.Button("Build hierarchy", GUILayout.Height(ButtonHeightPrimary)))
+                if (GUILayout.Button(
+                        new GUIContent(
+                            "Build hierarchy",
+                            "Creates one object per PSD layer under the selected object. Layers hidden in Photoshop are created inactive; layer opacity, blend modes and effects are not applied.\n\n" +
+                            "If the layers cannot be read directly, the PSD is copied under Assets and its Sprites are used, which needs the «2D PSD Importer» package."),
+                        GUILayout.Height(ButtonHeightPrimary)))
                 {
                     // Outside OnGUI: the build opens dialogs, which would break the current layout pass.
                     EditorApplication.delayCall += TryCreatePsdHierarchyFromPsdTab;
@@ -122,8 +111,6 @@ namespace AnimationHelper
             }
 
             DrawPsdWarnings(useExternal, exportFolderOk);
-
-            EditorGUILayout.EndVertical();
         }
 
         private void DrawPsdWarnings(bool useExternal, bool exportFolderOk)

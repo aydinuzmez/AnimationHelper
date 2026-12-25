@@ -31,30 +31,8 @@ namespace AnimationHelper
         private static readonly Color ScenePickBannerFill = new Color(0.5f, 0.06f, 0.06f, 0.96f);
         private static readonly Color ScenePickBannerTopAccent = new Color(1f, 0.38f, 0.38f, 1f);
 
-        private void DrawHierarchyTab(GameObject go)
+        private void DrawAnimPosTab(GameObject go)
         {
-            DrawHierarchySortingLayerSection(go);
-
-            EditorGUILayout.Space(HierarchySectionSpacing);
-
-            DrawBrokenClipPathsSection(go);
-
-            EditorGUILayout.Space(HierarchySectionSpacing);
-
-            EditorGUILayout.BeginVertical(SectionPanelStyle);
-            DrawSectionTitle("AnimPos / Base (Scene pick)");
-            var stem = go != null ? GetAnimPosHierarchyStemName(go.name) : "Selection";
-            var stemLabel = TruncateForLabel(stem, 42);
-            EditorGUILayout.HelpBox(
-                "Left-click in the Scene view to confirm (raycast → else ground Y=0 → else 5m along the view).\n\n" +
-                "• **AnimPos** — empty at the hit; the selection is parented under it (world pose kept).\n" +
-                "• **Base** — duplicate local transform; **AnimPos** is parented under **Base**.\n\n" +
-                $"Hierarchy: **{stemLabel}Base** → **{stemLabel}AnimPos** → selection.\n" +
-                "**Cancel** (same button) or **Esc** in Scene — exit pick mode.",
-                MessageType.Info);
-
-            EditorGUILayout.Space(SpacingSubsection);
-
             if (s_HierarchyAwaitingScenePickReparent)
             {
                 if (GUILayout.Button("Cancel pick", GUILayout.Height(ButtonHeightPrimary)))
@@ -64,9 +42,14 @@ namespace AnimationHelper
             }
             else
             {
+                var stem = TruncateForLabel(go != null ? GetAnimPosHierarchyStemName(go.name) : "Selection", 42);
                 using (new EditorGUI.DisabledScope(go == null))
                 {
-                    if (GUILayout.Button("Create AnimPos & Base at pick…", GUILayout.Height(ButtonHeightPrimary)))
+                    if (GUILayout.Button(
+                            new GUIContent(
+                                "Create AnimPos & Base at pick…",
+                                $"Then left-click in the Scene view. The selection goes under a new pivot at that point and keeps its place:\n{stem}Base → {stem}AnimPos → selection\n\nWithout a collider under the mouse, the point is on the ground (Y=0), or else 5 m along the view."),
+                            GUILayout.Height(ButtonHeightPrimary)))
                     {
                         BeginScenePickCreateEmptyReparent(go);
                     }
@@ -86,8 +69,6 @@ namespace AnimationHelper
                 EditorGUILayout.Space(SpacingStackedHelpBox);
                 EditorGUILayout.HelpBox("Select a GameObject in the Hierarchy.", MessageType.Warning);
             }
-
-            EditorGUILayout.EndVertical();
         }
 
         /// <summary>Removes trailing "AnimPos"/"Base" suffixes so re-running on an already-wrapped object does not produce names like "...AnimPosAnimPos".</summary>
@@ -349,22 +330,11 @@ namespace AnimationHelper
             return t.IsChildOf(motionRoot);
         }
 
-        private void DrawHierarchySortingLayerSection(GameObject go)
+        private void DrawHierarchyTab(GameObject go)
         {
-            EditorGUILayout.BeginVertical(SectionPanelStyle);
-
-            DrawSectionTitle("Sorting Layer & Order");
-            EditorGUILayout.HelpBox(
-                "Seçili GameObject ve alt objelerindeki Renderer (SpriteRenderer, ParticleSystem vb.) ve Canvas bileşenlerinin Sorting Layer ve Order in Layer değerlerini düzenleyin.\n\n" +
-                "Sıralamayı üst Canvas'tan alan iç Canvas'lar (Override Sorting kapalı) doğrudan seçilmedikçe atlanır.",
-                MessageType.Info);
-
-            EditorGUILayout.Space(SpacingSubsection);
-
             if (go == null)
             {
                 EditorGUILayout.HelpBox("Hierarchy'de bir GameObject seçin.", MessageType.Warning);
-                EditorGUILayout.EndVertical();
                 return;
             }
 
@@ -424,7 +394,7 @@ namespace AnimationHelper
             }
 
             hierarchyIncludeChildren = EditorGUILayout.Toggle(
-                new GUIContent("Alt objeleri dahil et (Include children)", "Seçili nesnenin alt hiyerarşisindeki tüm renderer'ları kapsar."),
+                new GUIContent("Alt objeleri dahil et", "Seçili nesnenin alt hiyerarşisindeki tüm Renderer ve Canvas'ları kapsar. Sıralamayı üst Canvas'tan alan iç Canvas'lar (Override Sorting kapalı) doğrudan seçilmedikçe atlanır."),
                 hierarchyIncludeChildren);
 
             EditorGUILayout.Space(SpacingSubsection);
@@ -463,8 +433,6 @@ namespace AnimationHelper
                     }
                 }
             }
-
-            EditorGUILayout.EndVertical();
         }
 
         private static List<Renderer> GetTargetRenderers(GameObject[] selection, bool includeChildren)

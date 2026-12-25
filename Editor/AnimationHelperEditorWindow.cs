@@ -5,7 +5,7 @@ using UnityEngine;
 namespace AnimationHelper
 {
     /// <summary>
-    /// Animation Helper: ready-made motions to paste in the Animation window, VFX, hierarchy and PSD tools.
+    /// Animation Helper: ready-made motions to paste in the Animation window, VFX prefab finder, hierarchy and PSD tools.
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow : EditorWindow
     {
@@ -28,7 +28,7 @@ namespace AnimationHelper
         private const string PrefsHierarchySortingOrder = "AnimationHelper.Prefs.HierarchySortingOrder";
         private const string PrefsHierarchyIncludeChildren = "AnimationHelper.Prefs.HierarchyIncludeChildren";
 
-        private static readonly string[] HelperTabNames = { "Animation", "VFX", "Hierarchy", "PSD" };
+        private static readonly string[] HelperTabNames = { "Animation", "VFX Finder", "Hierarchy", "PSD", "Broken Paths", "AnimPos" };
 
         /// <summary>Default PPU of earlier versions, which stored it without the user choosing it.</summary>
         private const float LegacyDefaultPsdPixelsPerUnit = 100f;
@@ -41,19 +41,16 @@ namespace AnimationHelper
         private const float DefaultBounceStrength = 0.45f;
         private const float DefaultFrameRate = 60f;
 
-        /// <summary>Vertical spacing between Hierarchy cards (including under tabs).</summary>
-        private const float HierarchySectionSpacing = 10f;
+        /// <summary>Vertical spacing between the tabs and their content.</summary>
+        private const float SpacingUnderTabs = 10f;
 
         /// <summary>Vertical inset from the editor window top/bottom.</summary>
         private const float WindowPaddingV = 8f;
 
-        /// <summary>Space after a section title (bold label) before its controls.</summary>
-        private const float SpacingAfterSectionTitle = 4f;
+        /// <summary>Tight gap between related controls.</summary>
+        private const float SpacingTight = 4f;
 
-        /// <summary>Space between major blocks (e.g. after intro HelpBox, before tabs).</summary>
-        private const float SpacingMajorBlock = 12f;
-
-        /// <summary>Space between subsections inside a panel (e.g. PNG vs SpriteRenderer).</summary>
+        /// <summary>Space above the main button of a tab.</summary>
         private const float SpacingSubsection = 10f;
 
         /// <summary>Space between stacked HelpBoxes at the bottom of a tab.</summary>
@@ -119,35 +116,14 @@ namespace AnimationHelper
                     // toolbarButton adds margins that ignore GUILayout.Height — flatten so row height is respected.
                     _helperTabGridStyle.margin = new RectOffset(0, 0, 0, 0);
                     var p = _helperTabGridStyle.padding;
-                    _helperTabGridStyle.padding = new RectOffset(p.left + 6, p.right + 6, 4, 4);
+                    _helperTabGridStyle.padding = new RectOffset(p.left, p.right, 4, 4);
+                    // Two-word names take two lines in a narrow window.
+                    _helperTabGridStyle.wordWrap = true;
                 }
 
                 // Re-apply: line height / UI scale can change while the window stays open.
                 _helperTabGridStyle.fixedHeight = HelperTabToolbarHeight;
                 return _helperTabGridStyle;
-            }
-        }
-
-        private GUIStyle _sectionPanelStyle;
-
-        /// <summary>HelpBox with slightly larger padding for tab content panels.</summary>
-        private GUIStyle SectionPanelStyle
-        {
-            get
-            {
-                if (_sectionPanelStyle == null)
-                {
-                    _sectionPanelStyle = new GUIStyle(EditorStyles.helpBox);
-                    var p = _sectionPanelStyle.padding;
-                    // No extra horizontal inset: outer layout uses EditorStyles.inspectorDefaultMargins (same as Sprite Renderer / Inspector fields).
-                    _sectionPanelStyle.padding = new RectOffset(
-                        0,
-                        0,
-                        Mathf.Max(p.top, 12),
-                        Mathf.Max(p.bottom, 12));
-                }
-
-                return _sectionPanelStyle;
             }
         }
 
@@ -185,12 +161,6 @@ namespace AnimationHelper
             return Mathf.Clamp((hostViewWidth - kInspectorChrome) * kLabelRatio, 100f, 800f);
         }
 
-        private static void DrawSectionTitle(string title)
-        {
-            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
-            EditorGUILayout.Space(SpacingAfterSectionTitle);
-        }
-
         [MenuItem("Tools/Animation Helper")]
         private static void Open()
         {
@@ -199,6 +169,15 @@ namespace AnimationHelper
         }
 
         private void OnEnable()
+        {
+            LoadSettings();
+
+            SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
+            SceneView.duringSceneGui += HierarchyScenePickReparentGui;
+            Undo.undoRedoPerformed += OnMotionUndoRedo;
+        }
+
+        private void LoadSettings()
         {
             jumpHeight = EditorPrefs.GetFloat(PrefsHeight, DefaultJumpHeight);
             duration = EditorPrefs.GetFloat(PrefsDuration, DefaultDuration);
@@ -224,6 +203,7 @@ namespace AnimationHelper
             hierarchyIncludeChildren = EditorPrefs.GetBool(PrefsHierarchyIncludeChildren, true);
 
             psdExportUseSubfolder = EditorPrefs.GetBool(PrefsPsdExportUseSubfolder, true);
+            psdExportFolderAsset = null;
             var exportFolderGuid = EditorPrefs.GetString(PrefsPsdExportFolderGuid, string.Empty);
             if (!string.IsNullOrEmpty(exportFolderGuid))
             {
@@ -233,10 +213,6 @@ namespace AnimationHelper
                     psdExportFolderAsset = AssetDatabase.LoadAssetAtPath<DefaultAsset>(fp);
                 }
             }
-
-            SceneView.duringSceneGui -= HierarchyScenePickReparentGui;
-            SceneView.duringSceneGui += HierarchyScenePickReparentGui;
-            Undo.undoRedoPerformed += OnMotionUndoRedo;
         }
 
         /// <summary>
@@ -327,19 +303,11 @@ namespace AnimationHelper
                 EditorPrefs.SetBool(PrefsHelperTabVfxMigration, true);
             }
 
-            var helperTab = Mathf.Clamp(EditorPrefs.GetInt(PrefsHelperTab, 0), 0, HelperTabNames.Length - 1);
-            var tabH = HelperTabToolbarHeight;
-            var tabStyle = HelperTabGridStyle;
-            // SelectionGrid: one selected tab, equal cell width/height (Toolbar/Toggle row was uneven for some skins).
-            var newHelperTab = GUILayout.SelectionGrid(
-                helperTab,
-                HelperTabNames,
-                HelperTabNames.Length,
-                tabStyle,
-                GUILayout.Height(tabH),
-                GUILayout.MinHeight(tabH),
-                GUILayout.MaxHeight(tabH),
-                GUILayout.ExpandWidth(true));
+            var visibleTabs = GetVisibleTabs();
+            // The open tab was hidden: show the first one instead.
+            var visibleIndex = Mathf.Max(0, visibleTabs.IndexOf(EditorPrefs.GetInt(PrefsHelperTab, 0)));
+            var helperTab = visibleTabs[visibleIndex];
+            var newHelperTab = visibleTabs[DrawTabsAndSettingsButton(visibleTabs.ConvertAll(i => HelperTabNames[i]), visibleIndex)];
 
             if (newHelperTab != helperTab)
             {
@@ -348,16 +316,16 @@ namespace AnimationHelper
 
             helperTab = newHelperTab;
 
-            EditorGUILayout.Space(HierarchySectionSpacing);
+            EditorGUILayout.Space(SpacingUnderTabs);
 
             if (helperTab == 0)
             {
-                DrawAnimationTab(go);
+                DrawAnimationTab();
             }
 
             if (helperTab == 1)
             {
-                DrawVfxTab();
+                DrawVfxFinderTab();
             }
 
             if (helperTab == 2)
@@ -368,6 +336,16 @@ namespace AnimationHelper
             if (helperTab == 3)
             {
                 DrawPsdTab();
+            }
+
+            if (helperTab == 4)
+            {
+                DrawBrokenPathsTab(go);
+            }
+
+            if (helperTab == 5)
+            {
+                DrawAnimPosTab(go);
             }
 
             if (EditorGUI.EndChangeCheck())
@@ -403,7 +381,7 @@ namespace AnimationHelper
             {
                 EditorGUILayout.Space(SpacingStackedHelpBox);
                 EditorGUILayout.LabelField(
-                    $"Previewing \"{(s_Target != null ? s_Target.name : string.Empty)}\"" +
+                    $"Previewing {s_PreviewTargets.Count} object(s)" +
                     (s_PreviewPaused ? " — paused while you are in the Animation window" : "…"),
                     EditorStyles.wordWrappedMiniLabel);
             }

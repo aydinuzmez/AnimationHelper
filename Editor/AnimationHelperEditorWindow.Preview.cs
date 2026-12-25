@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -8,7 +9,7 @@ using UnityEngine.SceneManagement;
 namespace AnimationHelper
 {
     /// <summary>
-    /// Looping preview of the shown motion. It moves the real object, so the object's own pose is put back
+    /// Looping preview of the shown motion. It moves the real objects, so their own pose is put back
     /// when the preview stops and whenever something reads or saves it.
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow
@@ -16,13 +17,8 @@ namespace AnimationHelper
         /// <summary>Rest between two loops, so that a short motion can be read. Sway loops without one.</summary>
         private const float PreviewPause = 0.4f;
 
-        private static Transform s_Target;
-        private static Pose3 s_StartPose;
-
-        /// <summary>The pose the preview set last; anything else means someone moved the object.</summary>
-        private static Pose3 s_AppliedPose;
-
-        private static MotionCurves s_PreviewCurves;
+        private static readonly List<PreviewTarget> s_PreviewTargets = new List<PreviewTarget>();
+        private static float s_PreviewLength;
         private static float s_PreviewPause;
         private static float s_Elapsed;
         private static double s_LastEditorTime;
@@ -43,40 +39,119 @@ namespace AnimationHelper
             }
         }
 
-        /// <summary>While it is open, the previewed object has its own pose. Does nothing when no preview plays.</summary>
+        private sealed class PreviewTarget
+        {
+            public readonly Transform Transform;
+            public Pose3 StartPose;
+            public MotionCurves Curves;
+
+            /// <summary>The pose the preview set last; anything else means someone moved the object.</summary>
+            private Pose3 appliedPose;
+
+            public PreviewTarget(Transform transform)
+            {
+                Transform = transform;
+                AdoptPose();
+            }
+
+            public bool WasMovedByOthers =>
+                Transform == null
+                || !Transform.localPosition.Equals(appliedPose.Position)
+                || !Transform.localRotation.Equals(appliedPose.Rotation)
+                || !Transform.localScale.Equals(appliedPose.Scale);
+
+            /// <summary>Takes the pose the object has now as its own.</summary>
+            public void AdoptPose()
+            {
+                StartPose = Pose3.Of(Transform);
+                appliedPose = StartPose;
+            }
+
+            public void PutBack()
+            {
+                Transform.localPosition = StartPose.Position;
+                Transform.localRotation = StartPose.Rotation;
+                Transform.localScale = StartPose.Scale;
+                appliedPose = Pose3.Of(Transform);
+            }
+
+            /// <summary>Like <see cref="PutBack"/>, but a property someone else changed keeps that change.</summary>
+            public void PutBackUnlessChanged()
+            {
+                if (Transform == null)
+                {
+                    return;
+                }
+
+                if (Transform.localPosition.Equals(appliedPose.Position))
+                {
+                    Transform.localPosition = StartPose.Position;
+                }
+
+                if (Transform.localRotation.Equals(appliedPose.Rotation))
+                {
+                    Transform.localRotation = StartPose.Rotation;
+                }
+
+                if (Transform.localScale.Equals(appliedPose.Scale))
+                {
+                    Transform.localScale = StartPose.Scale;
+                }
+            }
+
+            public void Apply(float elapsed)
+            {
+                var time = Mathf.Min(elapsed, Curves.Duration);
+                if (Curves.Position != null)
+                {
+                    Transform.localPosition = Evaluate(Curves.Position, time);
+                }
+
+                if (Curves.Rotation != null)
+                {
+                    Transform.localRotation = Quaternion.Euler(Evaluate(Curves.Rotation, time));
+                }
+
+                if (Curves.Scale != null)
+                {
+                    Transform.localScale = Evaluate(Curves.Scale, time);
+                }
+
+                appliedPose = Pose3.Of(Transform);
+            }
+        }
+
+        /// <summary>While it is open, the previewed objects have their own pose. Does nothing when no preview plays.</summary>
         private readonly struct RestPoseScope : IDisposable
         {
-            private readonly Pose3 previewPose;
             private readonly bool active;
 
-            private RestPoseScope(Pose3 previewPose)
+            private RestPoseScope(bool active)
             {
-                this.previewPose = previewPose;
-                active = true;
+                this.active = active;
             }
 
             public static RestPoseScope Enter()
             {
-                if (!s_Animating || s_PreviewPaused || s_Target == null || WasMovedByOthers())
+                if (!s_Animating || s_PreviewPaused || WasMovedByOthers())
                 {
                     return default;
                 }
 
-                var scope = new RestPoseScope(Pose3.Of(s_Target));
-                SetPose(s_StartPose);
-                return scope;
+                PutTargetsBack();
+                return new RestPoseScope(true);
             }
 
             public void Dispose()
             {
-                if (active && s_Animating && s_Target != null)
+                if (active && s_Animating)
                 {
-                    SetPose(previewPose);
+                    ApplyPreview();
                 }
             }
         }
 
-        private void TogglePreview(Transform selected)
+        private void TogglePreview()
         {
             if (s_Animating)
             {
@@ -85,14 +160,14 @@ namespace AnimationHelper
                 return;
             }
 
-            if (selected == null)
+            var targets = GetMotionTargets(out _);
+            if (targets.Count == 0)
             {
                 return;
             }
 
-            s_Target = selected;
-            s_StartPose = Pose3.Of(selected);
-            s_AppliedPose = s_StartPose;
+            s_PreviewTargets.Clear();
+            s_PreviewTargets.AddRange(targets.ConvertAll(t => new PreviewTarget(t)));
             s_Elapsed = 0f;
             s_LastEditorTime = EditorApplication.timeSinceStartup;
             s_Animating = true;
@@ -109,16 +184,15 @@ namespace AnimationHelper
         /// <summary>Rebuilds the playing motion from the current settings and keeps playing.</summary>
         private void RefreshPreview()
         {
-            if (!s_Animating || s_Target == null)
+            if (!s_Animating || s_PreviewTargets.Exists(t => t.Transform == null))
             {
                 return;
             }
 
             if (s_PreviewPaused)
             {
-                // The object has its own pose now, whatever the Animation window made of it.
-                s_StartPose = Pose3.Of(s_Target);
-                s_AppliedPose = s_StartPose;
+                // The objects have their own pose now, whatever the Animation window made of it.
+                s_PreviewTargets.ForEach(t => t.AdoptPose());
             }
             else if (WasMovedByOthers())
             {
@@ -127,8 +201,15 @@ namespace AnimationHelper
 
             // The motion starts from the object's own pose, not from the one the preview gave it.
             // This also puts back properties that the new motion does not drive.
-            SetPose(s_StartPose);
-            s_PreviewCurves = BuildMotion(s_Target, GetMotionFrameRate());
+            PutTargetsBack();
+            var frameRate = GetMotionFrameRate();
+            s_PreviewLength = 0f;
+            for (var i = 0; i < s_PreviewTargets.Count; i++)
+            {
+                s_PreviewTargets[i].Curves = BuildMotion(s_PreviewTargets[i].Transform, i, frameRate);
+                s_PreviewLength = Mathf.Max(s_PreviewLength, s_PreviewTargets[i].Curves.Duration);
+            }
+
             s_PreviewPause = motion == MotionKind.Sway ? 0f : PreviewPause;
             if (!s_PreviewPaused)
             {
@@ -138,7 +219,7 @@ namespace AnimationHelper
 
         private void OnEditorUpdate()
         {
-            if (s_Target == null || (!s_PreviewPaused && WasMovedByOthers()))
+            if (s_PreviewTargets.Exists(t => t.Transform == null) || (!s_PreviewPaused && WasMovedByOthers()))
             {
                 StopPreview();
                 Repaint();
@@ -158,7 +239,7 @@ namespace AnimationHelper
             var now = EditorApplication.timeSinceStartup;
             s_Elapsed += Mathf.Min((float)(now - s_LastEditorTime), 0.12f);
             s_LastEditorTime = now;
-            s_Elapsed = Mathf.Repeat(s_Elapsed, s_PreviewCurves.Duration + s_PreviewPause);
+            s_Elapsed = Mathf.Repeat(s_Elapsed, s_PreviewLength + s_PreviewPause);
 
             ApplyPreview();
             SceneView.RepaintAll();
@@ -183,7 +264,7 @@ namespace AnimationHelper
             }
             else
             {
-                SetPose(s_StartPose);
+                PutTargetsBack();
                 s_PreviewPaused = true;
                 SceneView.RepaintAll();
             }
@@ -193,39 +274,18 @@ namespace AnimationHelper
 
         private static void ApplyPreview()
         {
-            var time = Mathf.Min(s_Elapsed, s_PreviewCurves.Duration);
-            if (s_PreviewCurves.Position != null)
-            {
-                s_Target.localPosition = Evaluate(s_PreviewCurves.Position, time);
-            }
-
-            if (s_PreviewCurves.Rotation != null)
-            {
-                s_Target.localRotation = Quaternion.Euler(Evaluate(s_PreviewCurves.Rotation, time));
-            }
-
-            if (s_PreviewCurves.Scale != null)
-            {
-                s_Target.localScale = Evaluate(s_PreviewCurves.Scale, time);
-            }
-
-            s_AppliedPose = Pose3.Of(s_Target);
+            s_PreviewTargets.ForEach(t => t.Apply(s_Elapsed));
         }
 
-        private static void SetPose(Pose3 pose)
+        private static void PutTargetsBack()
         {
-            s_Target.localPosition = pose.Position;
-            s_Target.localRotation = pose.Rotation;
-            s_Target.localScale = pose.Scale;
-            s_AppliedPose = Pose3.Of(s_Target);
+            s_PreviewTargets.ForEach(t => t.PutBack());
         }
 
-        /// <summary>The user moved the object, or the Animation window posed it for another frame.</summary>
+        /// <summary>The user moved an object, or the Animation window posed it for another frame.</summary>
         private static bool WasMovedByOthers()
         {
-            return !s_Target.localPosition.Equals(s_AppliedPose.Position)
-                || !s_Target.localRotation.Equals(s_AppliedPose.Rotation)
-                || !s_Target.localScale.Equals(s_AppliedPose.Scale);
+            return s_PreviewTargets.Exists(t => t.WasMovedByOthers);
         }
 
         private void StopPreview()
@@ -239,29 +299,14 @@ namespace AnimationHelper
                 return;
             }
 
-            if (s_Target != null && !s_PreviewPaused)
+            if (!s_PreviewPaused)
             {
-                // A property someone else changed during the preview keeps that change.
-                if (s_Target.localPosition.Equals(s_AppliedPose.Position))
-                {
-                    s_Target.localPosition = s_StartPose.Position;
-                }
-
-                if (s_Target.localRotation.Equals(s_AppliedPose.Rotation))
-                {
-                    s_Target.localRotation = s_StartPose.Rotation;
-                }
-
-                if (s_Target.localScale.Equals(s_AppliedPose.Scale))
-                {
-                    s_Target.localScale = s_StartPose.Scale;
-                }
+                s_PreviewTargets.ForEach(t => t.PutBackUnlessChanged());
             }
 
             s_Animating = false;
             s_PreviewPaused = false;
-            s_Target = null;
-            s_PreviewCurves = null;
+            s_PreviewTargets.Clear();
             SceneView.RepaintAll();
         }
 
@@ -283,9 +328,9 @@ namespace AnimationHelper
         /// <summary>The next editor update poses the object again, so the preview goes on after the save.</summary>
         private static void PutBackForSaving()
         {
-            if (s_Animating && !s_PreviewPaused && s_Target != null && !WasMovedByOthers())
+            if (s_Animating && !s_PreviewPaused && !WasMovedByOthers())
             {
-                SetPose(s_StartPose);
+                PutTargetsBack();
             }
         }
     }

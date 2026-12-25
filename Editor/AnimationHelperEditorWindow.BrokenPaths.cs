@@ -9,7 +9,7 @@ using UnityEngine;
 namespace AnimationHelper
 {
     /// <summary>
-    /// Hierarchy tab: finds clip paths that no longer lead to an object and repairs the ones the user approves.
+    /// Broken Paths tab: finds clip paths that no longer lead to an object and repairs the ones the user approves.
     /// </summary>
     public sealed partial class AnimationHelperEditorWindow
     {
@@ -34,20 +34,15 @@ namespace AnimationHelper
         private string brokenPathsMessage = string.Empty;
         private MessageType brokenPathsMessageType = MessageType.None;
 
-        private void DrawBrokenClipPathsSection(GameObject go)
+        private void DrawBrokenPathsTab(GameObject go)
         {
-            EditorGUILayout.BeginVertical(SectionPanelStyle);
-
-            DrawSectionTitle("Broken clip paths");
-            EditorGUILayout.HelpBox(
-                "Finds curves in the selected object's clips that point to an object that was moved or renamed. Check the suggested objects, then fix the ticked rows.",
-                MessageType.Info);
-
-            EditorGUILayout.Space(SpacingSubsection);
-
             using (new EditorGUI.DisabledScope(go == null))
             {
-                if (GUILayout.Button("Find broken paths", GUILayout.Height(ButtonHeightPrimary)))
+                if (GUILayout.Button(
+                        new GUIContent(
+                            "Find broken paths",
+                            "Finds curves in the selected object's clips that point to an object that was moved or renamed. Check the suggested objects, then fix the ticked rows."),
+                        GUILayout.Height(ButtonHeightPrimary)))
                 {
                     // Outside OnGUI: the progress bar would break the current layout pass.
                     EditorApplication.delayCall += () =>
@@ -87,8 +82,6 @@ namespace AnimationHelper
                     }
                 }
             }
-
-            EditorGUILayout.EndVertical();
         }
 
         private static void DrawBrokenClipPathRow(BrokenClipPath issue)
