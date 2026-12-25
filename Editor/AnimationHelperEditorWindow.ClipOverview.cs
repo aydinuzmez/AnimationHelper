@@ -131,7 +131,7 @@ namespace AnimationHelper
             DrawText(nameRect, new GUIContent(row.Name), QuietPathStyle, broken ? EditorStyles.label.normal.textColor : QuietTextColor);
             DrawText(
                 stateRect,
-                new GUIContent(broken ? $"{row.BrokenPaths} broken" : "OK"),
+                new GUIContent(broken ? $"{row.BrokenPaths} missing" : "OK"),
                 QuietButtonStyle,
                 broken ? WarningTextColor : QuietTextColor);
         }
@@ -171,11 +171,11 @@ namespace AnimationHelper
             }
             else if (overviewBrokenPaths == 0)
             {
-                DrawStatus(MessageType.None, "No broken paths");
+                DrawStatus(MessageType.None, "No missing paths");
             }
             else
             {
-                DrawStatus(MessageType.None, $"{Count(overviewBrokenPaths, "broken path")} in {Count(overviewBrokenClips, "clip")}");
+                DrawStatus(MessageType.None, $"{Count(overviewBrokenPaths, "missing path")} in {Count(overviewBrokenClips, "clip")}");
             }
         }
 

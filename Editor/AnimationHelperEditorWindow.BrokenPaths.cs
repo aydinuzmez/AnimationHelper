@@ -96,7 +96,7 @@ namespace AnimationHelper
             if (brokenClipPaths.Count > 0)
             {
                 var ticked = brokenClipPaths.FindAll(issue => issue.Selected && CanFixBrokenPath(issue)).Count;
-                DrawStatus(MessageType.None, $"{brokenClipPaths.Count} broken, {ticked} ticked", brokenPathsDetails);
+                DrawStatus(MessageType.None, $"{brokenClipPaths.Count} missing, {ticked} ticked", brokenPathsDetails);
                 using (new EditorGUI.DisabledScope(ticked == 0))
                 {
                     if (DrawMainButton(new GUIContent(ticked == 1 ? "Fix 1 path" : $"Fix {ticked} paths", "Changes only paths, never keys. Asks first.")))
@@ -120,7 +120,7 @@ namespace AnimationHelper
             using (new EditorGUI.DisabledScope(go == null || overviewBrokenPaths == 0))
             {
                 if (DrawMainButton(new GUIContent(
-                        "Find broken paths",
+                        "Find missing paths",
                         "Finds curves in the selected object's clips that point to an object that was moved or renamed.")))
                 {
                     RequestBrokenPathScan(go);
@@ -362,7 +362,7 @@ namespace AnimationHelper
                 issue.Selected = IsSafeToFix(issue);
             }
 
-            brokenPathsDetails = $"{brokenClipPaths.Count} broken path(s) in {clipCount} clip(s) of \"{go.name}\".";
+            brokenPathsDetails = $"{brokenClipPaths.Count} missing path(s) in {clipCount} clip(s) of \"{go.name}\".";
             RefreshClipOverview();
         }
 
@@ -574,7 +574,7 @@ namespace AnimationHelper
                     var userPath = AssetDatabase.GUIDToAssetPath(guids[i]);
                     if (i % 20 == 0)
                     {
-                        EditorUtility.DisplayProgressBar("Broken clip paths", "Checking who else uses these clips…", (float)i / guids.Length);
+                        EditorUtility.DisplayProgressBar("Missing clip paths", "Checking who else uses these clips…", (float)i / guids.Length);
                     }
 
                     if (ownAssets.Contains(userPath))
@@ -686,7 +686,7 @@ namespace AnimationHelper
                     {
                         // One clip holds one path, so it cannot serve two roots that need different ones.
                         EditorUtility.DisplayDialog(
-                            "Broken clip paths",
+                            "Missing clip paths",
                             $"\"{clip.name}\" is shared by several animation roots, and the ticked rows give \"{issue.MissingPath}\" " +
                             $"different new paths:\n\n{otherPath}\n{newPath}\n\n" +
                             "Untick one of them, or give one root its own copy of the clip. Nothing was changed.",
@@ -708,7 +708,7 @@ namespace AnimationHelper
                 ? $"\n\nThis breaks the animation in: {string.Join(", ", wouldBreak)}."
                 : string.Empty;
             if (!EditorUtility.DisplayDialog(
-                    "Fix broken clip paths?",
+                    "Fix missing clip paths?",
                     $"{pathCount} path(s) will be changed in {remapByClip.Count} clip(s):\n\n{clipNames}{breakWarning}\n\nOnly paths change, never keys. You can undo this.",
                     "Fix",
                     "Cancel"))
@@ -734,7 +734,7 @@ namespace AnimationHelper
                 }
             }
 
-            Undo.SetCurrentGroupName("Fix broken clip paths");
+            Undo.SetCurrentGroupName("Fix missing clip paths");
             Undo.CollapseUndoOperations(group);
 
             // The rows are out of date now; the user scans again to see what is left.
